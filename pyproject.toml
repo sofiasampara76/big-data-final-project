@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[project]
+name = "research-trends"
+version = "0.1.0"
+description = "Reproducible OpenAlex research landscape analysis for Databricks"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "httpx>=0.28,<1", "numpy>=2,<3", "pandas>=2.2,<3", "scipy>=1.14,<2",
+  "pyarrow>=18,<25", "PyYAML>=6,<7", "databricks-sdk>=0.40,<1",
+  "databricks-sql-connector>=4,<5", "streamlit>=1.45,<2", "plotly>=6,<7",
+  "requests>=2.32,<3", "python-dotenv>=1,<2", "networkx>=3.2,<4",
+  "duckdb>=1.1,<2", "scikit-learn>=1.5,<2",
+]
+
+[project.scripts]
+research-trends = "research_trends.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1", "build>=1.2,<2", "matplotlib>=3.9,<4", "tabulate>=0.9,<1"]
+spark-test = ["pyspark==4.0.1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["research_trends", "src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["spark: requires a working local Spark/Java runtime"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"notebooks/*.py" = ["E402"]
+"scripts/configure_secret.py" = ["E402"]

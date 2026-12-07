@@ -24,3 +24,18 @@ htmlcov/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Databricks deployment state and tooling; never commit local authentication.
+.databricks/
+.tools/
+.ruff_cache/
+.env.*
+!.env.example
+dist/
+build/
+outputs/
+output/
+spark-warehouse/
+metastore_db/
+derby.log
+artifacts/

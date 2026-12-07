@@ -1,0 +1,148 @@
+bundle:
+  name: research-landscape
+
+variables:
+  catalog:
+    description: Existing writable Unity Catalog catalog
+    default: workspace
+  schema:
+    default: default
+  warehouse_id:
+    description: Existing SQL warehouse ID (reuse the Free Edition warehouse)
+  secret_scope:
+    default: research-trends
+  secret_key:
+    default: openalex-api-key
+
+sync:
+  exclude:
+    - .venv/**
+    - .tools/**
+    - .git/**
+    - .git
+    - .pytest_cache/**
+    - .ruff_cache/**
+    - .databricks/**
+    - '**/__pycache__/**'
+    - output/**
+    - outputs/**
+    - data/**
+    - dist/**
+    # Keep the export for local compatibility, but let Apps use uv.lock and
+    # Python 3.12 instead of its older pip/preinstalled-package environment.
+    - requirements.txt
+
+resources:
+  apps:
+    explorer:
+      name: research-landscape-synevir
+      description: Scientific Research Landscape Explorer
+      source_code_path: .
+      resources:
+        - name: sql-warehouse
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+      config:
+        command: [uv, run, --frozen, --no-dev, streamlit, run, app.py, --server.address, 0.0.0.0]
+        env:
+          - name: DATABRICKS_WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: RESEARCH_CATALOG
+            value: ${var.catalog}
+          - name: RESEARCH_SCHEMA
+            value: ${var.schema}
+  jobs:
+    research_pipeline:
+      name: Research Landscape - ingest, analyze, validate, publish
+      max_concurrent_runs: 1
+      timeout_seconds: 10800
+      parameters:
+        - name: dataset_id
+          default: 'run-{{job.run_id}}'
+        - name: catalog
+          default: ${var.catalog}
+        - name: schema
+          default: ${var.schema}
+        - name: project_root
+          default: ${workspace.file_path}
+        - name: secret_scope
+          default: ${var.secret_scope}
+        - name: secret_key
+          default: ${var.secret_key}
+        - name: app_principal
+          default: ${resources.apps.explorer.service_principal_client_id}
+        - name: drift_note
+          default: ''
+        - name: panel_source_dataset
+          default: synevir-20261207
+      environments:
+        - environment_key: research
+          spec:
+            environment_version: '4'
+            dependencies:
+              - httpx==0.29.0
+              - numpy==2.5.5
+              - pandas==2.3.3
+              - scipy==1.18.1
+              - PyYAML==6.0.4
+      tasks:
+        - task_key: bootstrap
+          environment_key: research
+          notebook_task:
+            notebook_path: ./notebooks/pipeline.py
+            base_parameters:
+              stage: bootstrap
+        - task_key: ingest_panel
+          depends_on: [{task_key: bootstrap}]
+          environment_key: research
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ./notebooks/pipeline.py
+            base_parameters:
+              stage: ingest_panel
+        - task_key: ingest_works
+          depends_on: [{task_key: ingest_panel}]
+          environment_key: research
+          max_retries: 2
+          min_retry_interval_millis: 60000
+          notebook_task:
+            notebook_path: ./notebooks/pipeline.py
+            base_parameters:
+              stage: ingest_works
+        - task_key: normalize
+          depends_on: [{task_key: ingest_works}]
+          environment_key: research
+          notebook_task:
+            notebook_path: ./notebooks/pipeline.py
+            base_parameters:
+              stage: normalize
+        - task_key: analyze
+          depends_on: [{task_key: normalize}]
+          environment_key: research
+          notebook_task:
+            notebook_path: ./notebooks/pipeline.py
+            base_parameters:
+              stage: analyze
+        - task_key: validate
+          depends_on: [{task_key: analyze}]
+          environment_key: research
+          notebook_task:
+            notebook_path: ./notebooks/pipeline.py
+            base_parameters:
+              stage: validate
+        - task_key: publish
+          depends_on: [{task_key: validate}]
+          environment_key: research
+          notebook_task:
+            notebook_path: ./notebooks/pipeline.py
+            base_parameters:
+              stage: publish
+
+targets:
+  dev:
+    default: true
+    workspace:
+      host: https://dbc-ba2c09c8-8774.cloud.databricks.com
+      root_path: /Workspace/Users/${workspace.current_user.userName}/research-landscape

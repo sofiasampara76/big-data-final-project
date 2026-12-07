@@ -1,17 +1,34 @@
 PYTHON ?= python
+PROFILE ?= research-trends
+WAREHOUSE_ID ?= 3d8c7f41b04e5c53
+FLAGS = --profile $(PROFILE) --var warehouse_id=$(WAREHOUSE_ID)
 
-.PHONY: ingest process analyze app all
+.PHONY: deploy ingest process analyze app all test lint sample
+
+deploy:
+	databricks bundle deploy $(FLAGS)
 
 ingest:
-	$(PYTHON) -m src.ingestion
+	databricks bundle run research_pipeline $(FLAGS) --only +ingest_works
 
+# Set DATASET_ID to the existing unpublished dataset for these stages.
 process:
-	$(PYTHON) -m src.processing
+	databricks bundle run research_pipeline $(FLAGS) --only normalize --params dataset_id=$(DATASET_ID)
 
 analyze:
-	$(PYTHON) -m src.analysis
+	databricks bundle run research_pipeline $(FLAGS) --only analyze,validate,publish --params dataset_id=$(DATASET_ID)
 
 app:
-	streamlit run src/app/main.py
+	databricks bundle run explorer $(FLAGS)
 
-all: ingest process analyze
+all:
+	databricks bundle run research_pipeline $(FLAGS)
+
+test:
+	uv run pytest -m "not spark"
+
+lint:
+	uv run ruff check .
+
+sample:
+	$(PYTHON) -m src.ingestion.sample --limit 5000

@@ -1,8 +1,10 @@
 # Data contract
 
 This document defines the shared processed-data interface for ingestion,
-processing, analysis, networks, and the application. File format is Parquet;
-column names use `snake_case`. IDs are OpenAlex IDs stored as their compact
+processing, analysis, networks, and the application. Cloud outputs are Delta
+tables and SQL compatibility views in `workspace.default`, prefixed with
+`research_trends_`. The original local collector still writes Parquet.
+Column names use `snake_case`. IDs are OpenAlex IDs stored as their compact
 suffixes (for example, `W123...` or `T456...`), not full API URLs.
 
 ## Conventions
@@ -11,6 +13,11 @@ suffixes (for example, `W123...` or `T456...`), not full API URLs.
   `2015–2025` and the selected Computer Science subfields configured in
   `config/config.yaml`.
 - Each table is at the grain stated below. Primary keys must be unique.
+- Every cloud output carries `dataset_id`; include it in the key when reading
+  historical physical tables. Public compatibility views show only the latest
+  validated, published dataset.
+- Population counts come from the complete annual panel. The bounded metadata
+  corpus is separate and must not supply population trends or denominators.
 - Missing source values remain null; do not silently replace unknown values
   with zero, an empty string, or a fabricated ID.
 - The raw snapshot's retrieval date and the pipeline/config version should be
@@ -29,12 +36,12 @@ One row per unique OpenAlex work included in the corpus.
 | Column | Type | Null | Meaning |
 |---|---|---:|---|
 | `work_id` | string | No | OpenAlex work ID; primary key |
-| `year` | int16 | Yes | Publication year; null if unavailable in raw data |
+| `year` | integer | Yes | Publication year; null if unavailable in raw data |
 | `publication_date` | date | Yes | Full publication date when supplied |
 | `title` | string | Yes | Work title |
 | `doi` | string | Yes | DOI without changing its underlying identifier |
 | `work_type` | string | Yes | OpenAlex work type |
-| `cited_by_count` | int32 | Yes | Cumulative count observed in the retrieved record |
+| `cited_by_count` | integer | Yes | Cumulative count observed in the retrieved record |
 | `author_ids` | list[string] | No | Distinct OpenAlex author IDs; empty list if none |
 | `institution_ids` | list[string] | No | Distinct OpenAlex institution IDs; empty list if none |
 
@@ -54,6 +61,7 @@ One row per work-topic assignment. Primary key: (`work_id`, `topic_id`).
 | `subfield_id` | string | Yes | Parent OpenAlex subfield ID |
 | `subfield` | string | Yes | Parent subfield display name |
 | `score` | float32 | Yes | Source topic-assignment score, if provided |
+| `is_primary` | boolean | Yes | Whether this assignment is the primary topic used for core counts |
 
 Scores retain the source meaning and scale; they are not assumed to be
 probabilities. The processed table uses OpenAlex topic assignments for the MVP.
@@ -75,22 +83,33 @@ been verified.
 
 ### `topic_year`
 
-One row per (`topic_id`, `year`) represented in the processed corpus. Primary
+One row per (`topic_id`, `year`) in the complete population panel. Primary
 key: (`topic_id`, `year`).
 
 | Column | Type | Null | Meaning |
 |---|---|---:|---|
 | `topic_id` | string | No | OpenAlex topic ID |
-| `year` | int16 | No | Publication year |
-| `n_works` | int32 | No | Distinct corpus works assigned to the topic |
-| `share_in_field` | float64 | Yes | `n_works` divided by distinct in-scope works that year |
-| `n_authors` | int32 | Yes | Distinct known authors on those works |
-| `n_institutions` | int32 | Yes | Distinct known institutions on those works |
+| `year` | integer | No | Publication year |
+| `n_works` | integer | No | Complete in-scope works whose primary topic is this topic |
+| `share_in_field` | float64 | No | `n_works` divided by all qualifying works in the two selected subfields that year |
+| `n_authors` | integer | Yes | Null: complete-population author metadata has not been collected |
+| `n_institutions` | integer | Yes | Null: complete-population institution metadata has not been collected |
+| `counting_method` | string | No | `primary` |
 
-Topics are not mutually exclusive: a work may have several topic assignments,
-so topic shares may sum to more than 1. `n_works = 0` is a measured zero;
-null aggregate values mean the value could not be calculated from available
-source data. Years with no corpus coverage must not be synthesized as zero.
+Core topic counts are mutually exclusive because they use primary assignments.
+Within the complete frozen scope, annual shares sum to one. Multiple assignments
+are preserved in `work_topics` for exploratory work; counting all those rows
+would define a different measure. `n_works = 0` is a measured zero only after
+the year's aggregate responses have been checked for completeness. Missing
+responses must not be synthesized as zero.
+
+### `metadata_topic_year`
+
+One row per primary (`topic_id`, `year`) in the bounded metadata corpus.
+Columns are `dataset_id`, `topic_id`, `year`, `n_metadata_works`, `n_authors`,
+and `n_institutions`. Entity counts mean distinct **known** IDs in this corpus.
+These values are not complete-population totals. The record-selection strategy
+and cap are stored in the run manifest and displayed in the explorer.
 
 ### `topic_scores`
 
@@ -100,7 +119,7 @@ One row per (`topic_id`, `cutoff_year`, `indicator`). Primary key:
 | Column | Type | Null | Meaning |
 |---|---|---:|---|
 | `topic_id` | string | No | OpenAlex topic ID |
-| `cutoff_year` | int16 | No | Latest year permitted as input to the score |
+| `cutoff_year` | integer | No | Latest year permitted as input to the score |
 | `indicator` | string | No | Stable indicator key, such as `recent_growth` |
 | `value` | float64 | Yes | Indicator value calculated using data available by cutoff |
 | `rank` | int32 | Yes | One-based rank within the same cutoff and indicator |

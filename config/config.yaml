@@ -6,6 +6,11 @@ project:
   subfield_ids:
     - S1702 # Artificial Intelligence
     - S1707 # Computer Vision and Pattern Recognition
+  work_types: [article, review, preprint, conference-paper]
+  exclude_retracted: true
+  # Case-study illustrations; the complete analytical panel includes every
+  # topic in the two subfields, not just these eight topics.
+  case_topic_ids: [T10028, T10181, T10215, T10462, T10775, T11689, T12026, T11273]
 
 openalex:
   base_url: https://api.openalex.org
@@ -14,6 +19,10 @@ openalex:
   max_retries: 5
   retry_backoff_seconds: 1
   collection_limit: 100000
+  collection_mode: bounded
+  requests_per_second: 3.0
+  request_budget_usd: 0.50
+  batch_pages: 10
   sample_topic_ids:
     - T12072 # Machine Learning and Algorithms
     - T12535 # Machine Learning and Data Classification
@@ -26,8 +35,14 @@ openalex:
 
 thresholds:
   min_topic_works: 10
-  top_k: 20
-  backtest_horizon_years: 3
+  # min_topic_works is retained for exploratory metadata summaries. Ranking
+  # eligibility uses min_recent_works over the latest history_window_years.
+  min_recent_works: 100
+  history_window_years: 3
+  sensitivity_thresholds: [50, 100, 200]
+  evaluation_cutoffs: [2020, 2021, 2022, 2023]
+  top_k: 10
+  backtest_horizon_years: 2
   growth_threshold: 0.1
 
 paths:
