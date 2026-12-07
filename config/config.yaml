@@ -1,0 +1,37 @@
+project:
+  name: Scientific Research Landscape Explorer
+  year_start: 2015
+  year_end: 2025
+  field: Computer Science
+  subfield_ids:
+    - S1702 # Artificial Intelligence
+    - S1707 # Computer Vision and Pattern Recognition
+
+openalex:
+  base_url: https://api.openalex.org
+  page_size: 100
+  request_timeout_seconds: 30
+  max_retries: 5
+  retry_backoff_seconds: 1
+  collection_limit: 100000
+  sample_topic_ids:
+    - T12072 # Machine Learning and Algorithms
+    - T12535 # Machine Learning and Data Classification
+    - T11689 # Adversarial Robustness in Machine Learning
+    - T12026 # Explainable Artificial Intelligence
+    - T13904 # Artificial Intelligence Applications
+    - T11714 # Multimodal Machine Learning Applications
+    - T10036 # Advanced Neural Network Applications
+    - T12549 # Image and Object Detection Techniques
+
+thresholds:
+  min_topic_works: 10
+  top_k: 20
+  backtest_horizon_years: 3
+  growth_threshold: 0.1
+
+paths:
+  raw: data/raw
+  processed: data/processed
+  sample: data/sample
+  logs: logs
