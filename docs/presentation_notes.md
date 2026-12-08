@@ -9,7 +9,8 @@ This is a 15-minute speaking/demo outline, not a slide deck. Assign actual team 
 | 3:30–5:00 | Job graph and validation | Seven stages, durable checkpoints, Spark, Delta, publication after checks. |
 | 5:00–7:00 | Count/share topic comparisons | Field growth changes the meaning of absolute topic growth. Open topic examples. |
 | 7:00–9:00 | Indicator explanation | Three-year windows, eligibility, percentile composite, duplicated growth ordering. |
-| 9:00–12:00 | Evaluation view | Cutoffs, future outcomes, baselines, sensitivity, correlation versus top-ten overlap. |
+| 9:00–11:00 | Evaluation view | Cutoffs, future outcomes, baselines, sensitivity, correlation versus top-ten overlap. |
+| 11:00–12:00 | Topic network tab | Communities, bridging topics, and whether boundary position adds anything beyond growth. |
 | 12:00–13:30 | Analysis report | Mean growth correlation 0.784; 2023 top-ten overlap 0.10; current taxonomy limitations. |
 | 13:30–15:00 | Provenance and contributions | Reproducibility, explicit AI disclosure, optional extensions. |
 
@@ -19,4 +20,4 @@ Live sequence: verify the header; compare three topics in count/share; inspect o
 
 Prepare answers about annual caps, identical growth orderings, information available at each cutoff, incomplete reference edges, crash recovery, failed validation, Spark versus small aggregate calculations, and acquiring a new taxonomy snapshot.
 
-Team review, named contributions, slides, rehearsal, and final submission remain team activities. Present networks/models as optional extensions rather than demonstrated features.
+Team review, named contributions, slides, rehearsal, and final submission remain team activities. Present the classification model as an optional extension. Show network results only after a cloud run has produced them.

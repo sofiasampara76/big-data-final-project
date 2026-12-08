@@ -52,9 +52,23 @@ The app uses the committed `pyproject.toml`/`uv.lock` with Python 3.12. The bund
 
 The latest three publication years are compared with the preceding three years. Indicators measure log publication growth, growth relative to the field, and acceleration in annual log counts. Rankings require complete history and at least 100 recent publications. The composite averages the three percentile ranks with equal weights.
 
+A topic network from the metadata corpus links topics that share works (co-assignment) or cite each other. Louvain communities, the participation coefficient, betweenness, and the share of links outside the field describe whether a topic sits inside one research community or across boundaries. A historical check rebuilds the network at each cutoff and compares these positions with later share change, with and without accounting for growth.
+
 Historical cutoffs 2020–2023 use a two-year outcome horizon, Spearman correlation, and top-ten overlap. Volume and publication growth alone serve as baselines. Sensitivity thresholds are 50, 100, and 200 recent publications. Current citation totals never enter historical features.
 
 These are **retrospective experiments under a frozen current taxonomy**, not historical database reconstructions or forecasts of scientific importance.
+
+## Local run with real OpenAlex data
+
+No Databricks access is needed. The script fetches the complete topic-year panel (OpenAlex aggregate counts) and a seeded random sample of works per year, then computes the same indicators, evaluation, and topic network. No API key is required for the default size; about 130 requests cost roughly $0.015 of OpenAlex's shared free daily budget.
+
+```powershell
+uv run python scripts/build_local_dataset.py --per-year 2000
+$env:RESEARCH_LOCAL_DIR = 'data/local/local-openalex'
+uv run streamlit run app.py
+```
+
+Files go to the git-ignored `data/local/`. The random sample differs from the cloud corpus, so network numbers can differ from a cloud release; panel trends and indicators match it up to OpenAlex updates.
 
 ## Tests and development preview
 
@@ -85,14 +99,15 @@ Its checkpoint advances only after all buffered records have been saved. Old unv
 
 ```text
 config/config.yaml      Canonical scope, ingestion, and analytical settings
-research_trends/        Cloud ingestion, Spark pipeline, analysis, contracts, data access
+research_trends/        Cloud ingestion, Spark pipeline, analysis, topic network, contracts, data access
 src/ingestion/          Preserved local collector and development-sample generator
 src/processing/         Shared processing imports
 src/analysis/           Shared analytical imports
+src/networks/           Topic-network imports
 src/app/main.py         Compatibility entry point for the explorer
 notebooks/pipeline.py   Thin parameterized Databricks job notebook
 databricks.yml          Job and app deployment bundle
-app.py                  Three-view explorer
+app.py                  Five-tab explorer: Key findings first, then topics, indicators, network, methodology
 tests/                  Regression and integration tests
 docs/                   Data contract, architecture, reports, product guide, progress
 data/sample/            Tracked 5,000-record development fixture

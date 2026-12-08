@@ -4,9 +4,13 @@
 
 Open [Research Landscape Explorer](https://research-landscape-synevir-7474643786169745.aws.databricksapps.com) with an account that has access to the team's app. On first use, review Databricks' authorization page. A workspace administrator manages teammate access. Users do not enter an OpenAlex API key in the product.
 
-For release `synevir-integration-20261208`, the header shows **101 topics**, **1,991,379 publications represented**, **2015–2025**, and **100,000 metadata records**. The sidebar identifies the dataset and source completion time. **Refresh published dataset** loads a newly published release. A stopped SQL warehouse may take time to start.
+For release `synevir-integration-20261208`, the header shows **101 topics**, **1,991,379 publications represented** and **2015–2025**; the sidebar gives the **100,000 metadata records** of the sample. The sidebar identifies the dataset and source completion time. **Refresh published dataset** loads a newly published release. A stopped SQL warehouse may take time to start.
 
 All trends use the complete annual panel. Publication examples use the separate bounded metadata corpus. Its capped annual totals do not estimate publication volume. An explicit synthetic local preview displays a warning and must not be presented as OpenAlex findings.
+
+## Key findings
+
+The first tab answers the project question in four steps, each with one chart and a sentence computed from the published tables: (1) the whole field grew about threefold, so a topic is judged by its share, illustrated by a topic whose count rose while its share fell; (2) the fastest share gainers at the latest cutoff, marked by whether they are also among the largest topics; (3) the historical test of each indicator against the volume baseline; (4) whether the fastest growers bridge research communities and whether that adds anything beyond growth. Effects are claimed only when they pass a fixed threshold and have the same sign at every historical cutoff. A closing list states the conclusions and limits. The remaining tabs (**Topic explorer**, **Indicators**, **Topic network**, **Methodology**) let a user check each step.
 
 ## Topic explorer
 
@@ -22,6 +26,14 @@ Select a **Cutoff year** and **Ranking indicator**. The chart shows the top 15 e
 
 The **All topics, including eligibility explanations** expander includes unranked topics and their reasons. **Download cutoff indicators** exports the full cutoff table, including topics outside the chart's first 15.
 
+## Topic network
+
+The tab explains why the network matters and then answers four questions, each with a chart and a sentence generated from the data. **Link two topics when…** switches between links from shared classification (OpenAlex assigns both topics to one work) and citations (a work of one topic cites a work of the other, both in the metadata corpus). Links come from the metadata sample, so they are partial and their strengths depend on its size.
+
+1. **Communities.** The map shows topics sized by recent publications and coloured by Louvain community; communities come from a consensus of 30 Louvain runs, are named after their hub (the member with the most links inside the community) with the number of other members (+N), and single-topic communities are shown as not linked. Each hub is labelled on the map. A stability sentence reports how well the grouping survives dropping half of the linking papers (ARI); border topics that often switch community are drawn as rings, and a warning replaces the interpretation when the split is not reproducible. **How are the communities found and named?** explains the method in plain language. **Strongest links shown** thins the drawing; **Which topics are in each community?** lists members.
+2. **Shift of attention.** Bars show the change in each community's share of all papers between the first and last three years (percentage points, from the complete panel), next to a 100% area chart of the field's composition. The text lists every community that gained or lost at least one percentage point.
+3. **Bridges.** The five topics with the highest participation coefficient and how their links split across communities. **Explore the neighbours of any topic** lists a topic's strongest partners, its community, bridging score, share of links outside the field, and number of linked topics.
+4. **Do bridges grow faster?** **Network measure to test** picks bridging, links outside the field, or betweenness. At each historical cutoff the network is rebuilt from works published up to that year and topics are split into thirds by growth and by the chosen measure; grouped bars show each third's later change in share. A useful signal makes a staircase, as growth does. **Historical check, all numbers** lists the Spearman and partial correlations quoted in the text. **Download network metrics** exports the node table.
 ## Evaluation and methodology
 
 Choose minimum recent count 50, 100, or 200 and either **Spearman correlation** or **Top-ten overlap**. Each point is a historical cutoff. Features use years through the cutoff; outcomes compare pooled publication share in the following two years with the final two observed years. Volume and growth alone provide baselines.
@@ -36,4 +48,4 @@ A short demo verifies the dataset header, compares topics in count/share views, 
 
 If the app is waiting for a dataset or warehouse, allow the warehouse to start and refresh. An operator should inspect app logs, the warehouse resource, and service-principal table permissions. This state never displays replacement data. A new release appears only after successful validation/publication; failed runs leave the current release available. Follow [README deployment commands](../README.md).
 
-For a temporary connection failure, use the committed [analysis report](analysis_report.md), figures, and [successful run](cloud_run.md) as evidence. Synthetic preview is useful for development, but is not a backup of the findings. Optional network visualization and a classification model are not implemented in this release.
+For a temporary connection failure, use the committed [analysis report](analysis_report.md), figures, and [successful run](cloud_run.md) as evidence. Synthetic preview is useful for development, but is not a backup of the findings. A classification model is not implemented. Releases published before the network stage show a notice in the network tab until the pipeline is run again.

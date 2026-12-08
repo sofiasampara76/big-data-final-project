@@ -30,7 +30,7 @@ Shared checklist updated for the Databricks integration on 2026-12-08. Keep stat
 
 ## Optional extensions
 
-- [ ] Citation/topic network visualization and network metrics.
+- [x] Topic network (shared classification and citation layers), community/bridging metrics, historical check, explorer tab, and tests. Measured results need a new cloud run.
 - [ ] Growth-classification model beyond the implemented interpretable comparisons.
 
 These extensions are not implemented features and are not required to run the core pipeline.

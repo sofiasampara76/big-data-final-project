@@ -48,6 +48,10 @@ Tables and views use the `research_trends_` prefix in existing writable `workspa
 
 Indicators compare recent and previous three-year windows, require six observed years and 100 recent publications, and break ties by topic ID. The composite averages three percentile ranks. Historical cutoffs 2020–2023 use only years through each cutoff for features and eligibility; the following two years supply outcomes. Current citations cannot enter historical features. Sensitivity thresholds are 50, 100, and 200. [The analysis report](analysis_report.md) explains formula redundancy, baselines, results, and limitations.
 
+## Topic network
+
+During `analyze`, Spark aggregates annual topic pairs from Silver: co-assigned topics on each work and citations between works whose primary topics differ, with both works in the corpus. Only this small pair table reaches the driver. `research_trends/network.py` builds NetworkX graphs, consensus Louvain communities (30 seeds), participation, betweenness, and external share, checks community stability by dropping half of the linking works 20 times, then evaluates the measures at each cutoff using works up to that year. The pandas `pair_counts` and Spark `topic_pairs_frame` are tested for equal output. Results land in `gold_topic_pairs`, `gold_network_nodes`, `gold_network_evaluation`, and `gold_network_history` (per-topic rows behind the evaluation) and enter the analytical fingerprint. `research_trends/story.py` turns the Gold tables into the explorer's generated sentences using fixed, documented thresholds.
+
 ## Publication and application access
 
 Validation requires completed configured acquisition, valid unique work IDs, a complete panel, and reconciled counts. For bounded metadata, coverage must not exceed full-population counts; equality is not required. A source-drift override requires a recorded note. Smoke runs cannot publish.
