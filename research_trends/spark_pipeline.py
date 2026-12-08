@@ -9,6 +9,7 @@ import pandas as pd
 
 from research_trends.analysis import all_indicators, analytic_fingerprint, evaluate, validate_panel
 from research_trends.config import TABLE_PREFIX, VOLUME_NAME, ProjectConfig, dataset_id, identifier
+from research_trends.network import network_outputs
 from research_trends.openalex import utc_now
 from research_trends.storage import FileStore, read_json, write_json
 
@@ -129,6 +130,41 @@ def frame_from_pandas(spark, frame: pd.DataFrame):
     return spark.createDataFrame(pd.DataFrame(records, columns=frame.columns), StructType(fields))
 
 
+def topic_pairs_frame(silver):
+    """Annual topic-pair counts in Spark; same output as ``network.pair_counts``.
+
+    Co-assignment pairs are unordered topics on one work. Citation pairs link the primary
+    topic of a citing work to that of a cited work, when both works are in the corpus.
+    """
+    from pyspark.sql import functions as F
+
+    co = (silver.select("year", F.explode("topic_ids").alias("source"), "topic_ids", "work_id")
+          .select("work_id", "year", "source", F.explode("topic_ids").alias("target"))
+          .filter(F.col("source") < F.col("target")).distinct()
+          .groupBy("year", "source", "target").agg(F.count("*").alias("works"))
+          .withColumn("layer", F.lit("co_assignment")))
+    cited = silver.select(F.col("work_id").alias("cited_id"), F.col("topic_id").alias("target"))
+    citation = (silver.select("work_id", "year", F.col("topic_id").alias("source"),
+                              F.explode("referenced_works").alias("cited_id")).distinct()
+                .join(cited, "cited_id").filter(F.col("source") != F.col("target"))
+                .groupBy("year", "source", "target").agg(F.count("*").alias("works"))
+                .withColumn("layer", F.lit("citation")))
+    return co.unionByName(citation).select("layer", "source", "target", F.col("year").cast("long"),
+                                           F.col("works").cast("long"))
+
+
+def topic_names_frame(silver):
+    """One display name per topic seen in any assignment, including topics outside the field."""
+    from pyspark.sql import functions as F
+
+    return (silver.select(F.explode("topic_assignments").alias("t"))
+            .select(F.col("t.topic_id").alias("topic_id"), F.col("t.topic_name").alias("topic_name"),
+                    F.col("t.subfield_id").alias("subfield_id"), F.col("t.subfield").alias("subfield_name"))
+            .filter("topic_id IS NOT NULL AND topic_id != ''")
+            .groupBy("topic_id").agg(F.min("topic_name").alias("topic_name"), F.min("subfield_id").alias("subfield_id"),
+                                     F.min("subfield_name").alias("subfield_name")))
+
+
 class Pipeline:
     def __init__(self, spark, catalog: str, schema: str, run: str, config: ProjectConfig,
                  *, app_principal: str = "", drift_note: str = ""):
@@ -223,6 +259,13 @@ class Pipeline:
         reconciliation = expected.merge(counts, on=["topic_id", "year"], how="left").fillna({"count": 0})
         reconciliation["difference"] = reconciliation["count"].astype(int) - reconciliation.n
         self.write("gold_reconciliation", frame_from_pandas(self.spark, reconciliation))
+        # Pair aggregation runs in Spark; only the small topic-pair table reaches the driver.
+        pairs = topic_pairs_frame(silver).toPandas()
+        names = topic_names_frame(silver).toPandas()
+        network = network_outputs(pairs, names, panel, self.config)
+        for name, frame in network.items():
+            self.write(name, frame_from_pandas(self.spark, frame))
+        outputs.update(network)
         fingerprint = analytic_fingerprint(outputs)
         code_hash = hashlib.sha256()
         for source in sorted(Path(__file__).parent.glob("*.py")):
@@ -274,7 +317,8 @@ class Pipeline:
             # The existing Free Edition workspace catalog/default schema grant
             # USE to workspace principals. The owner of this project's tables
             # can grant SELECT without needing catalog-level grant authority.
-            for name in ("dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation", "gold_metadata_topic_year", "silver_works", *views):
+            for name in ("dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation", "gold_metadata_topic_year", "gold_topic_pairs", "gold_network_nodes",
+                         "gold_network_evaluation", "gold_network_history", "silver_works", *views):
                 self.spark.sql(f"GRANT SELECT ON TABLE {self.table(name)} TO `{principal}`")
         # Grant failures cannot expose a new release. The single Delta append is
         # the visibility boundary; never replace a shared 'current' directory.

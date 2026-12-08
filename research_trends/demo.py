@@ -8,6 +8,7 @@ import pandas as pd
 
 from research_trends.analysis import all_indicators, analytic_fingerprint, evaluate
 from research_trends.config import ProjectConfig
+from research_trends.network import network_outputs
 
 
 def demo_data():
@@ -32,8 +33,35 @@ def demo_data():
     frames = {"gold_topic_year": panel, "gold_indicators": all_indicators(panel, config),
               "gold_evaluation": evaluate(panel, config), "dim_topics": pd.DataFrame(topics),
               "gold_reconciliation": pd.DataFrame(columns=["topic_id", "year", "n", "count", "difference"])}
+    frames.update(network_outputs(*_demo_pairs(topics, config), panel, config))
     manifest = {"dataset_id": "synthetic-preview", "synthetic": True, "panel_topics": len(topics),
                 "panel_works": int(panel.n.sum()), "source_completed_at": "Synthetic; not acquired from OpenAlex",
                 "fingerprint": analytic_fingerprint(frames), "config": {"min_recent_count": 100},
                 "validation": {"passed": True, "checks": {"synthetic_preview": True}, "quality": {"retained": 0}}}
     return frames, manifest
+
+
+def _demo_pairs(topics, config):
+    """Synthetic topic links: three groups of four topics, a few bridges, and outside topics."""
+    rng = np.random.default_rng(7)
+    ids = [t["topic_id"] for t in topics]
+    outside = [f"T9{i:04d}" for i in range(9101, 9105)]
+    names = pd.DataFrame([{"topic_id": t["topic_id"], "topic_name": t["topic_name"], "subfield_id": "1702",
+                           "subfield_name": "Synthetic demonstration"} for t in topics] +
+                         [{"topic_id": t, "topic_name": f"Outside example {i + 1}", "subfield_id": "9999",
+                           "subfield_name": "Synthetic outside field"} for i, t in enumerate(outside)])
+    rows = []
+    for year_index, year in enumerate(config.years):
+        for i, a in enumerate(ids):
+            for j, b in enumerate(ids[i + 1:], start=i + 1):
+                same_group = i // 4 == j // 4
+                bridge = (i, j) in {(1, 4), (1, 8), (8, 5)}
+                if same_group or bridge:
+                    weight = int(rng.poisson(6 if same_group else 2 + year_index / 3))
+                    rows += [("co_assignment", a, b, year, weight), ("citation", a, b, year, weight // 2),
+                             ("citation", b, a, year, weight // 3)]
+            rows.append(("co_assignment", a, outside[i % 4], year, int(rng.poisson(1 + 3 * (i in (1, 8))))))
+    pairs = pd.DataFrame(rows, columns=["layer", "source", "target", "year", "works"])
+    swap = pairs.layer.eq("co_assignment") & (pairs.source > pairs.target)
+    pairs.loc[swap, ["source", "target"]] = pairs.loc[swap, ["target", "source"]].to_numpy()
+    return pairs[pairs.works > 0].reset_index(drop=True), names

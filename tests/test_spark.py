@@ -65,3 +65,25 @@ def test_empty_and_all_null_pandas_columns(spark):
     row = frame_from_pandas(spark, frame).collect()[0]
     assert row.rank is None and row.score is None
     assert frame_from_pandas(spark, frame.iloc[:0]).count() == 0
+
+
+def test_spark_topic_pairs_match_pandas(spark):
+    import pandas as pd
+
+    from research_trends.network import pair_counts
+    from research_trends.spark_pipeline import topic_pairs_frame
+
+    works = pd.DataFrame([
+        {"work_id": "W1", "year": 2018, "topic_id": "T1", "topic_ids": ["T1", "T2", "TX"], "referenced_works": []},
+        {"work_id": "W2", "year": 2020, "topic_id": "T2", "topic_ids": ["T2", "T3"], "referenced_works": ["W1", "W9"]},
+        {"work_id": "W3", "year": 2022, "topic_id": "T3", "topic_ids": ["T3", "T1"], "referenced_works": ["W2", "W3"]},
+    ])
+    values = ", ".join(
+        f"('{w.work_id}', {w.year}, '{w.topic_id}', array({', '.join(repr(t) for t in w.topic_ids)}), "
+        f"array({', '.join(repr(r) for r in w.referenced_works)}))" for w in works.itertuples())
+    silver = spark.sql(f"SELECT col1 AS work_id, col2 AS year, col3 AS topic_id, col4 AS topic_ids, "
+                       f"CAST(col5 AS ARRAY<STRING>) AS referenced_works FROM VALUES {values}")
+    columns = ["layer", "source", "target", "year", "works"]
+    spark_pairs = topic_pairs_frame(silver).toPandas()[columns].sort_values(columns).reset_index(drop=True)
+    expected = pair_counts(works)[columns].sort_values(columns).reset_index(drop=True)
+    pd.testing.assert_frame_equal(spark_pairs, expected, check_dtype=False)
