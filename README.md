@@ -15,6 +15,11 @@ The canonical settings are in [`config/config.yaml`](config/config.yaml). Core s
 
 ## Databricks deployment
 
+Review fixes on this branch use [the frozen evaluation protocol](docs/evaluation_protocol.md): relative growth
+is the primary ranking, the original composite is legacy, and the 50/50 candidate is exploratory. Historical
+report measurements predate these fixes. New ingestion and cloud deployment are deferred until the app fixes
+are complete; no fresh results are claimed by this PR.
+
 The normal pipeline stores datasets, checkpoints, logs, and results in Databricks. No permanent local data storage is required.
 
 Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), and access to the shared workspace.
@@ -50,7 +55,7 @@ The app uses the committed `pyproject.toml`/`uv.lock` with Python 3.12. The bund
 
 ## Analysis
 
-The latest three publication years are compared with the preceding three years. Indicators measure log publication growth, growth relative to the field, and acceleration in annual log counts. Rankings require complete history and at least 100 recent publications. The composite averages the three percentile ranks with equal weights.
+The latest three publication years are compared with the preceding three years. Indicators measure log publication growth, growth relative to the field, and acceleration in annual log counts. Rankings require complete history and at least 100 recent publications. Relative growth is primary. The original three-percentile composite is retained as legacy because it duplicates the growth ordering; a 50/50 relative-growth–acceleration candidate is exploratory.
 
 A topic network from the metadata corpus links topics that share works (co-assignment) or cite each other. Louvain communities, the participation coefficient, betweenness, and the share of links outside the field describe whether a topic sits inside one research community or across boundaries. A historical check rebuilds the network at each cutoff and compares these positions with later share change, with and without accounting for growth.
 

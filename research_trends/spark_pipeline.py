@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pandas as pd
 
-from research_trends.analysis import all_indicators, analytic_fingerprint, evaluate, validate_panel
+from research_trends.analysis import (
+    EVALUATION_VERSION,
+    SCORING_VERSION,
+    all_indicators,
+    analytic_fingerprint,
+    evaluate,
+    validate_panel,
+)
 from research_trends.config import TABLE_PREFIX, VOLUME_NAME, ProjectConfig, dataset_id, identifier
 from research_trends.network import network_outputs
 from research_trends.openalex import utc_now
@@ -130,7 +137,7 @@ def frame_from_pandas(spark, frame: pd.DataFrame):
     return spark.createDataFrame(pd.DataFrame(records, columns=frame.columns), StructType(fields))
 
 
-def topic_pairs_frame(silver):
+def topic_pairs_frame(silver, partitions=()):
     """Annual topic-pair counts in Spark; same output as ``network.pair_counts``.
 
     Co-assignment pairs are unordered topics on one work. Citation pairs link the primary
@@ -138,19 +145,41 @@ def topic_pairs_frame(silver):
     """
     from pyspark.sql import functions as F
 
-    co = (silver.select("year", F.explode("topic_ids").alias("source"), "topic_ids", "work_id")
-          .select("work_id", "year", "source", F.explode("topic_ids").alias("target"))
+    co = (silver.select(*partitions, "year", F.explode("topic_ids").alias("source"), "topic_ids", "work_id")
+          .select(*partitions, "work_id", "year", "source", F.explode("topic_ids").alias("target"))
           .filter(F.col("source") < F.col("target")).distinct()
-          .groupBy("year", "source", "target").agg(F.count("*").alias("works"))
+          .groupBy(*partitions, "year", "source", "target").agg(F.count("*").alias("works"))
           .withColumn("layer", F.lit("co_assignment")))
-    cited = silver.select(F.col("work_id").alias("cited_id"), F.col("topic_id").alias("target"))
-    citation = (silver.select("work_id", "year", F.col("topic_id").alias("source"),
-                              F.explode("referenced_works").alias("cited_id")).distinct()
-                .join(cited, "cited_id").filter(F.col("source") != F.col("target"))
-                .groupBy("year", "source", "target").agg(F.count("*").alias("works"))
+    citation = (citation_links_frame(silver, partitions)
+                 .filter(F.col("cited_year") <= F.col("year"))
+                 .groupBy(*partitions, "year", "source", "target").agg(F.count("*").alias("works"))
                 .withColumn("layer", F.lit("citation")))
-    return co.unionByName(citation).select("layer", "source", "target", F.col("year").cast("long"),
+    return co.unionByName(citation).select(*partitions, "layer", "source", "target", F.col("year").cast("long"),
                                            F.col("works").cast("long"))
+
+
+def citation_links_frame(silver, partitions=()):
+    """Keep both endpoint years until chronology is checked and its exclusions counted."""
+    from pyspark.sql import functions as F
+
+    cited = silver.select(*partitions, F.col("work_id").alias("cited_id"), F.col("topic_id").alias("target"),
+                          F.col("year").alias("cited_year"))
+    return (silver.select(*partitions, "work_id", "year", F.col("topic_id").alias("source"),
+                          F.explode("referenced_works").alias("cited_id")).distinct()
+            .join(cited, [*partitions, "cited_id"]).filter(F.col("source") != F.col("target")))
+
+
+def sampled_topic_pairs_frame(silver, samples=20, seed=0):
+    """Whole-work half samples in Spark; only aggregated pair counts reach the driver."""
+    from pyspark.sql import functions as F
+
+    sample_ids = silver.sparkSession.range(samples).select(F.col("id").cast("int").alias("sample_id"))
+    works = silver.select("work_id", "year", "topic_id", "topic_ids", "referenced_works").crossJoin(sample_ids)
+    digest = F.sha2(F.concat_ws(":", F.lit(str(seed)), F.col("sample_id"), F.col("work_id")), 256)
+    works = works.filter(F.conv(F.substring(digest, -1, 1), 16, 10).cast("long") % 2 == 0)
+    return (topic_pairs_frame(works, partitions=("sample_id",))
+            .groupBy("sample_id", "layer", "source", "target").agg(F.sum("works").alias("works"))
+            .withColumn("year", F.lit(0).cast("long")))
 
 
 def topic_names_frame(silver):
@@ -193,7 +222,7 @@ class Pipeline:
         if "dataset_id" not in frame.columns:
             frame = frame.withColumn("dataset_id", F.lit(self.run))
         (frame.write.format("delta").mode("overwrite").partitionBy("dataset_id")
-         .option("replaceWhere", f"dataset_id = '{self.run}'").saveAsTable(self.table(name)))
+         .option("replaceWhere", f"dataset_id = '{self.run}'").option("mergeSchema", "true").saveAsTable(self.table(name)))
 
     def read(self, name: str):
         return self.spark.table(self.table(name)).where(f"dataset_id = '{self.run}'")
@@ -262,7 +291,9 @@ class Pipeline:
         # Pair aggregation runs in Spark; only the small topic-pair table reaches the driver.
         pairs = topic_pairs_frame(silver).toPandas()
         names = topic_names_frame(silver).toPandas()
-        network = network_outputs(pairs, names, panel, self.config)
+        sampled_pairs = sampled_topic_pairs_frame(silver).toPandas()
+        future_citations = citation_links_frame(silver).filter(F.col("cited_year") > F.col("year")).count()
+        network = network_outputs(pairs, names, panel, self.config, sampled_pairs=sampled_pairs)
         for name, frame in network.items():
             self.write(name, frame_from_pandas(self.spark, frame))
         outputs.update(network)
@@ -273,6 +304,8 @@ class Pipeline:
             code_hash.update(source.read_bytes())
         write_json(self.store, f"{self.run}/analysis_manifest.json", {
             "dataset_id": self.run, "fingerprint": fingerprint, "computed_at": utc_now(),
+            "scoring_version": SCORING_VERSION, "evaluation_version": EVALUATION_VERSION,
+            "network_quality": {"future_citations_excluded": int(future_citations)},
             "config": asdict(self.config), "panel_topics": panel.topic_id.nunique(),
             "panel_works": int(panel.n.sum()), "source_completed_at": panel_data["completed_at"],
             "case_count_differences": int((reconciliation.difference != 0).sum()),

@@ -79,9 +79,11 @@ def test_early_cutoff_has_explanations(panel):
 
 def test_evaluation_sensitivity_and_holdout(panel):
     result = evaluate(panel, ProjectConfig())
-    assert len(result) == 4 * 3 * 5
+    assert len(result[result.evaluation_set == "primary"]) == 4 * 3 * 6
     assert set(result.threshold) == {50, 100, 200}
-    assert set(result[result.holdout].cutoff) == {2023}
+    assert not result.holdout.any()
+    primary = result[result.evaluation_set == "primary"]
+    assert set(primary[primary.latest_cutoff].cutoff) == {2023}
     assert result.top_k_overlap.between(0, 1).all()
 
 

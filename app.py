@@ -12,6 +12,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from research_trends import story
+from research_trends.analysis import primary_evaluation
 from research_trends.data_access import WarehouseReader
 
 st.set_page_config(page_title="Research Landscape", page_icon="◈", layout="wide")
@@ -28,13 +29,15 @@ st.markdown("""<style>
 
 PALETTE = ["#167b78", "#d49539", "#526bb2", "#b46578", "#6b8e50"]
 LABELS = {"growth": "Publication growth", "relative_growth": "Relative growth", "acceleration": "Acceleration",
-          "composite": "Composite score", "volume": "Current publication volume"}
+          "composite": "Legacy composite (duplicated growth)",
+          "composite_candidate": "Exploratory 50/50 composite", "volume": "Current publication volume"}
 # Indicators are stored in log units; the explorer shows them in units people read directly.
 READABLE = {
     "growth": (np.exp, "Papers vs the previous 3 years (×)", "{:.2f}×"),
     "relative_growth": (np.exp, "Times faster than the whole field (×)", "{:.2f}×"),
     "acceleration": (lambda x: 100 * x, "Change in yearly growth rate (≈ percentage points)", "{:+.0f} pts"),
     "composite": (lambda x: x, "Composite score (0–100)", "{:.0f}"),
+    "composite_candidate": (lambda x: x, "Exploratory score (0–100)", "{:.0f}"),
     "volume": (lambda x: x, "Papers in the cutoff year", "{:,.0f}"),
 }
 
@@ -194,10 +197,8 @@ findings, landscape, rankings, network_tab, evidence = st.tabs(
     ["Key findings", "Topic explorer", "Indicators", "Topic network", "Methodology"])
 
 with findings:
-    howto("Every sentence below is generated from the published tables. Words such as <i>clearly better</i> or "
-          f"<i>adds nothing</i> follow fixed thresholds (Spearman difference ≥ {story.MARGIN}, |partial ρ| < "
-          f"{story.NEGLIGIBLE}), and an effect is claimed only if it has the same sign in every historical year. A "
-          "different release changes the conclusions rather than leaving claims the numbers no longer support.")
+    howto("The explanations below are generated from the published tables. Wording follows fixed descriptive "
+          "thresholds; these are not significance or equivalence tests. Comparisons remain retrospective.")
     step = story.field_step(panel)
     field, paradox = step["field"], step["paradox"]
     conclusions = [step["conclusion"]]
@@ -248,7 +249,7 @@ with findings:
     step = story.backtest_step(scores, LABELS)
     conclusions.append(step["conclusion"])
     st.subheader("3 · " + step["title"])
-    shown_scores = scores[scores.method != "relative_growth"].sort_values("spearman")
+    shown_scores = scores[scores.method != "growth"].sort_values("spearman")
     shown_scores["Indicator"] = shown_scores.method.map(LABELS).replace(
         {"Current publication volume": "Baseline: pick the biggest topics"})
     test = go.Figure(go.Scatter(
@@ -329,10 +330,12 @@ with rankings:
           "<b>Publication growth</b>: papers now vs before (2× = doubled). <b>Relative growth</b>: how many times faster "
           "than the whole field (1× = same pace, below 1× = losing share). <b>Acceleration</b>: how much the yearly "
           "growth rate rose or fell between the two periods (+10 pts = e.g. from 5% to 15% a year). <b>Composite</b>: "
-          "average of the three ranks (0–100). Use <b>Explain a topic</b> to see where a score comes from.")
+          "a legacy comparison that counts the growth ordering twice. The exploratory score averages relative growth "
+          "and acceleration percentiles equally. Use <b>Explain a topic</b> for the components.")
     left_control, right_control = st.columns([1, 2])
     cutoff = left_control.selectbox("Cutoff year", sorted(signals.cutoff.unique(), reverse=True))
-    method = right_control.selectbox("Ranking indicator", list(LABELS), format_func=LABELS.get)
+    methods = [method for method in LABELS if method in signals and signals[method].notna().any()]
+    method = right_control.selectbox("Ranking indicator", methods, index=methods.index("relative_growth"), format_func=LABELS.get)
     selected = signals[signals.cutoff == cutoff].copy()
     eligible = selected[selected.eligible].sort_values([method, "topic_id"], ascending=[False, True])
     st.caption(f"{len(eligible)} eligible topics · Two full windows of history before the cutoff · At least "
@@ -364,17 +367,20 @@ with rankings:
             components = pd.DataFrame({"Indicator": [LABELS[x] for x in parts],
                                        "Value": [readable(selected[selected.topic_id == details], x).iloc[0] for x in parts],
                                        "Percentile": [row[f"{x}_percentile"] for x in parts]})
-            components["Contribution to score"] = components.Percentile / 3
-            st.metric("Composite score", f"{row.composite:.1f} / 100")
+            st.metric("Relative-growth percentile", f"{row.relative_growth_percentile:.1f} / 100")
             st.dataframe(components, hide_index=True, width="stretch")
-            st.caption("Each component has equal weight. Correlated components agreeing is not independent confirmation.")
+            st.caption("The primary ranking uses relative growth. Growth and relative growth have identical ordering.")
+            with st.expander("Exploratory and legacy score comparisons"):
+                st.write(f"Legacy composite: {row.composite:.1f}/100 (two growth components plus acceleration).")
+                if "composite_candidate" in row and pd.notna(row.composite_candidate):
+                    st.write(f"Exploratory 50/50 relative-growth–acceleration score: {row.composite_candidate:.1f}/100.")
         correlations = eligible[["growth", "relative_growth", "acceleration", "composite"]].corr(method="spearman")
         with st.expander("How much do the rankings agree?"):
             chart(px.imshow(correlations.rename(index=LABELS, columns=LABELS), zmin=-1, zmax=1,
                             color_continuous_scale="BrBG", text_auto=".2f", aspect="auto"))
     with st.expander("All topics, including eligibility explanations"):
         table = selected[["topic_name", "eligible", "reason", "recent_count"]].copy()
-        for column in ("growth", "relative_growth", "acceleration", "composite"):
+        for column in (m for m in ("growth", "relative_growth", "acceleration", "composite", "composite_candidate") if m in selected):
             table[LABELS[column]] = readable(selected, column)
         st.dataframe(table.rename(columns={"topic_name": "Topic", "eligible": "Eligible", "reason": "Why not eligible",
                                            "recent_count": "Papers, last 3 years"}),
@@ -425,7 +431,7 @@ with network_tab:
         else:
             st.markdown(step["body"] + " Each dot is a topic (size = recent papers), colour = community, "
                         "lines = the strongest links. Hover a dot for its name.")
-            if "community_ari" in nodes:
+            if "community_ari" in nodes and "stability_method" in nodes and nodes.stability_method.eq("work_resampling").all():
                 stable = story.stability_step(nodes.community_ari.iloc[0], nodes.community_stability)
                 (st.warning if stable["level"] == "unstable" else st.markdown)(stable["text"])
             with st.expander("How are the communities found and named?"):
@@ -646,7 +652,15 @@ with evidence:
           "top-scored topics gained share in the next two years. <b>Spearman</b> near 1 means the ranking matched what "
           "happened; near 0 means no relation. Current publication volume is a simple baseline to beat.")
     threshold = st.select_slider("Minimum recent publication count", options=sorted(evaluation.threshold.unique()), value=100)
-    ev = evaluation[evaluation.threshold == threshold].copy()
+    ev = primary_evaluation(evaluation)
+    if "evaluation_set" in evaluation and evaluation.evaluation_set.eq("horizon_sensitivity").any():
+        experiment = st.radio("Evaluation period", ["Primary comparison", "Outcome-horizon sensitivity"], horizontal=True)
+        if experiment == "Outcome-horizon sensitivity":
+            sensitivity = evaluation[evaluation.evaluation_set == "horizon_sensitivity"]
+            horizon = st.selectbox("Outcome horizon (years)", sorted(sensitivity.horizon.unique()))
+            ev = sensitivity[sensitivity.horizon == horizon].copy()
+            st.caption("Horizons use the same feasible cutoffs. These comparisons were predefined, not selected for performance.")
+    ev = ev[ev.threshold == threshold].copy()
     ev["Indicator"] = ev.method.map(LABELS)
     metric = st.radio("Evaluation measure", ["Spearman correlation", "Top-ten overlap"], horizontal=True)
     column = "spearman" if metric == "Spearman correlation" else "top_k_overlap"
@@ -656,8 +670,11 @@ with evidence:
     evaluation_chart.update_xaxes(dtick=1, tickformat="d")
     evaluation_chart.update_yaxes(range=[-1, 1] if column == "spearman" else [0, 1])
     chart(evaluation_chart)
-    st.caption("The final cutoff is held out from methodological changes. Overlapping outcome windows are not independent tests. "
+    st.caption("All inspected cutoffs are retrospective comparisons. Overlapping outcome windows are not independent tests. "
                "When fewer than ten topics qualify, overlap uses the available number k.")
+    if "random_overlap_lower" in ev:
+        st.caption("Random-overlap lower/upper columns give the central 95% range for uniformly selecting k topics; "
+                   "this is a reference distribution, not a confidence interval for the method.")
     with st.expander("All numbers"):
         st.dataframe(ev.drop(columns=["dataset_id"], errors="ignore"), hide_index=True, width="stretch")
     st.markdown("""**Definitions**
@@ -665,7 +682,7 @@ with evidence:
 - Publication growth compares the latest three-year total with the preceding three-year total, using a log ratio and one-publication smoothing.
 - Relative growth subtracts the growth of the complete selected field.
 - Acceleration compares the slopes of annual log counts in those two windows.
-- The composite averages the three percentile ranks among eligible topics.
+- Relative growth is the primary ranking. The legacy composite duplicates the growth ordering; the exploratory candidate averages relative-growth and acceleration percentiles equally.
 - Historical outcomes compare publication share in the next two years with the final two observed years.
 
 **Interpretation limits**

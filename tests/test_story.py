@@ -51,21 +51,21 @@ def test_strength_wording_follows_thresholds():
 
 def test_backtest_wording_flips_when_size_wins():
     winning = story.backtest_step(_scores(growth=0.8, relative_growth=0.8, volume=0.4, acceleration=0.0), LABELS)
-    assert "beat picking the biggest" in winning["title"]
-    assert "clearly better than" in winning["body"] and "exactly the same order" in winning["body"]
+    assert "higher mean historical association than topic size" in winning["title"]
+    assert "higher mean association than" in winning["body"] and "exactly the same order" in winning["body"]
     losing = story.backtest_step(_scores(growth=0.2, relative_growth=0.25, volume=0.6, acceleration=0.3), LABELS)
-    assert "Picking the biggest topics works better" in losing["title"]
-    assert "worse than" in losing["body"] and "exactly the same order" not in losing["body"]
+    assert "Topic size has a higher mean" in losing["title"]
+    assert "lower mean association than" in losing["body"] and "exactly the same order" not in losing["body"]
     assert "Acceleration** shows a weak relation" in losing["body"]
 
 
 def test_network_wording_flips_when_bridging_helps():
     base = {"communities": 5, "communities_with_top": 1, "median_top": 0.6, "median_other": 0.3, "spearman": 0.5, "k": 10}
     helps = story.network_step({**base, "partial": 0.3, "partials": [0.2, 0.3, 0.4, 0.3]})
-    assert "adds something" in helps["title"] and "all come from one" in helps["body"]
+    assert "positive additional association" in helps["title"] and "all come from one" in helps["body"]
     assert "bridge more than" in helps["body"]
     nothing = story.network_step({**base, "partial": 0.02, "median_top": 0.31, "communities_with_top": 4})
-    assert "Not beyond growth" in nothing["title"] and "bridge about as much as" in nothing["body"]
+    assert "small additional association" in nothing["title"] and "bridge about as much as" in nothing["body"]
 
 
 def test_field_and_gainers_wording_flip():
@@ -118,12 +118,12 @@ def test_community_named_after_hub_not_largest_topic():
 def test_effects_need_the_same_sign_in_every_cutoff():
     base = {"communities": 5, "communities_with_top": 4, "median_top": 0.3, "median_other": 0.3, "spearman": 0.0, "k": 10}
     noisy = story.network_step({**base, "partial": -0.17, "partials": [0.01, -0.18, -0.31, -0.18]})
-    assert "No consistent effect" in noisy["title"] and "no consistent" in noisy["conclusion"]
+    assert "No consistent additional association" in noisy["title"] and "varies across" in noisy["conclusion"]
     assert story.verdict(0.3, [0.2, 0.4, 0.3]) == "better"
     assert story.verdict(0.3, [0.2, -0.1, 0.8]) == "mixed"
     assert story.verdict(0.05, [0.1, 0.0]) == "same"
     scores = _scores(growth=0.6, relative_growth=0.6, volume=0.4, acceleration=0.0)
-    scores.attrs["per_cutoff"] = pd.DataFrame({"growth": [0.9, 0.3, 0.6], "volume": [0.2, 0.5, 0.5]})
+    scores.attrs["per_cutoff"] = pd.DataFrame({"growth": [0.9, 0.3, 0.6], "relative_growth": [0.9, 0.3, 0.6], "volume": [0.2, 0.5, 0.5]})
     assert "help in some years" in story.backtest_step(scores, LABELS)["title"]
 
 

@@ -46,7 +46,7 @@ Silver holds bounded metadata. Gold holds the complete panel, topic dimension, i
 
 Tables and views use the `research_trends_` prefix in existing writable `workspace.default`. This avoids unrelated objects and catalog-level schema creation. Compatibility views expose the team's `works`, `work_topics`, `citations`, `topic_year`, `topic_scores`, and `metadata_topic_year` interfaces. [The data contract](data_contract.md) defines physical names and counting rules. Complete-population author/institution counts are unknown and remain NULL; bounded known counts have a separate interface.
 
-Indicators compare recent and previous three-year windows, require six observed years and 100 recent publications, and break ties by topic ID. The composite averages three percentile ranks. Historical cutoffs 2020–2023 use only years through each cutoff for features and eligibility; the following two years supply outcomes. Current citations cannot enter historical features. Sensitivity thresholds are 50, 100, and 200. [The analysis report](analysis_report.md) explains formula redundancy, baselines, results, and limitations.
+Indicators compare recent and previous three-year windows, require six observed years and 100 recent publications, and break ties by topic ID. Relative growth is primary; the original composite is legacy and the 50/50 candidate is exploratory. Primary retrospective comparisons use cutoffs 2020–2023 and a two-year horizon. Horizons 1/2/3 are compared separately on common feasible cutoffs. Current citations do not enter count-based features. See [the versioned protocol](evaluation_protocol.md). The numerical report remains a historical reference pending fresh ingestion.
 
 ## Topic network
 

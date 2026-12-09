@@ -14,6 +14,7 @@ import pandas as pd  # noqa: E402
 from databricks.sdk import WorkspaceClient  # noqa: E402
 from matplotlib.ticker import PercentFormatter  # noqa: E402
 
+from research_trends.analysis import primary_evaluation
 from research_trends.data_access import WarehouseReader  # noqa: E402
 
 
@@ -40,13 +41,14 @@ def main():
     change = (yearly.iloc[-1] / yearly.iloc[0] - 1) * 100
     latest = signals[(signals.cutoff == signals.cutoff.max()) & signals.eligible]
     latest = latest.sort_values(["relative_growth", "topic_id"], ascending=[False, True])
+    evaluation = primary_evaluation(evaluation)
     core = evaluation[evaluation.threshold == 100]
     summary = core.groupby("method")[["spearman", "top_k_overlap"]].mean().sort_values("spearman", ascending=False)
-    holdout = core[core.holdout].sort_values("spearman", ascending=False)
+    latest_test = core[core.cutoff == core.cutoff.max()].sort_values("spearman", ascending=False)
     sensitivity = evaluation[evaluation.method == "composite"].groupby("threshold")[["eligible_topics", "spearman", "top_k_overlap"]].mean()
     quality = manifest["validation"]["quality"]
     styles = {"growth": ("#167b78", "-"), "relative_growth": ("#d49539", "--"),
-              "acceleration": ("#526bb2", "-"), "composite": ("#b46578", "-"), "volume": ("#6b8e50", ":")}
+              "acceleration": ("#526bb2", "-"), "composite": ("#b46578", "-"), "composite_candidate": ("#8a6fb0", "--"), "volume": ("#6b8e50", ":")}
     plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False})
     fig, ax = plt.subplots(figsize=(9, 4.2), constrained_layout=True)
     ax.plot(yearly.index.astype(int), yearly.values, color="#167b78", marker="o", linewidth=2)
@@ -58,7 +60,7 @@ def main():
     fig, axes = plt.subplots(1, 2, figsize=(12, 4.3), constrained_layout=True)
     for method, group in core.groupby("method"):
         color, line = styles[method]
-        label = method.replace("_", " ").capitalize()
+        label = {"composite": "Legacy composite", "composite_candidate": "Exploratory 50/50"}.get(method, method.replace("_", " ").capitalize())
         group = group.sort_values("cutoff")
         axes[0].plot(group.cutoff, group.spearman, marker="o", color=color, linestyle=line, label=label)
         axes[1].plot(group.cutoff, group.top_k_overlap, marker="o", color=color, linestyle=line, label=label)
@@ -85,7 +87,7 @@ def main():
 
 Which interpretable indicators distinguish topic-specific growth from expansion in the surrounding field, and how do they relate to subsequent publication-share growth?
 
-The frozen complete annual panel contains **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**, and **{int(panel.n.sum()):,} represented publications** in AI and computer vision, 2015–2025. Eligible types are articles, reviews, preprints, and conference papers, with currently retracted records excluded. Every publication contributes to one primary topic. The taxonomy and source filters are frozen for dataset `{dataset}`. Population source completion: `{manifest['source_completed_at']}` (UTC).
+The frozen complete annual panel contains **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**, and **{int(panel.n.sum()):,} represented publications** in AI and computer vision, 2015вЂ“2025. Eligible types are articles, reviews, preprints, and conference papers, with currently retracted records excluded. Every publication contributes to one primary topic. The taxonomy and source filters are frozen for dataset `{dataset}`. Population source completion: `{manifest['source_completed_at']}` (UTC).
 
 A separate **{quality['retained']:,}-record bounded metadata corpus** supports cleaning, publication examples, and reference exploration. Its records are selected in publication-date order under annual caps. It is not representative; its year-balanced totals never enter trend statistics, ranking eligibility, or evaluation outcomes.
 
@@ -99,17 +101,17 @@ Qualifying annual publication counts change from **{int(yearly.iloc[0]):,}** in 
 
 ## Indicator definitions and latest comparison
 
-For a cutoff year, publication growth is the log ratio of the most recent three-year total to the previous three-year total, adding one to each topic total. Relative growth subtracts the log growth of the complete surrounding field. Acceleration is the change between the slopes of annual log(1 + count) in those windows. Topics need six observed years and at least 100 recent publications. The composite averages three eligible-topic percentile ranks with equal weights; it is not a probability.
+For a cutoff year, publication growth is the log ratio of the most recent three-year total to the previous three-year total, adding one to each topic total. Relative growth subtracts the log growth of the complete surrounding field. Acceleration is the change between the slopes of annual log(1 + count) in those windows. Topics need six observed years and at least 100 recent publications. Relative growth is the primary ranking. The legacy composite averages three percentiles and duplicates the growth ordering. The exploratory 50/50 candidate averages relative-growth and acceleration percentiles; neither score is a probability.
 
 The following table gives the latest eligible topics ordered by relative growth. Values describe publication attention within this scope; they do not establish scientific quality, novelty, or eventual importance.
 
 {top.to_markdown(index=False, floatfmt='.3f')}
 
-**A structural limitation:** absolute and relative log growth differ by the same field-growth constant for all topics at one cutoff. Their rankings are therefore identical under this shared denominator (verified in the latest output: `{same_order}`). Relative growth changes the zero-growth interpretation, not the ordering. It follows that the equal-weight composite effectively weights this growth ordering twice; agreement between these two components is not independent evidence. The composite is retained as the predefined descriptive comparison, with this limitation explicit.
+**A structural limitation:** absolute and relative log growth differ by the same field-growth constant for all topics at one cutoff. Their rankings are therefore identical under this shared denominator (verified in the latest output: `{same_order}`). Relative growth changes the zero-growth interpretation, not the ordering. It follows that the equal-weight composite effectively weights this growth ordering twice; agreement between these two components is not independent evidence. The composite is retained as a legacy comparison. The exploratory 50/50 candidate is evaluated separately; relative growth remains the primary ranking.
 
 ## Retrospective evaluation
 
-Cutoffs are 2020, 2021, 2022, and 2023. Features use only publication years through the cutoff. Outcomes compare pooled share in the next two years with the final two observed years using the same one-publication smoothing. Current citation totals do not enter either features or eligibility. Methods are compared with current publication volume and publication growth alone. The 2023 cutoff is held out from methodological changes.
+Cutoffs are 2020, 2021, 2022, and 2023. Features use only publication years through the cutoff. Outcomes compare pooled share in the next two years with the final two observed years using the same one-publication smoothing. Current citation totals do not enter either features or eligibility. Methods are compared with current publication volume and publication growth alone. All inspected cutoffs are retrospective; the latest cutoff is a diagnostic comparison.
 
 ![Retrospective indicator evaluation](figures/historical_evaluation.svg)
 
@@ -117,9 +119,9 @@ Descriptive mean results across the four cutoffs, at the predefined threshold of
 
 {summary.to_markdown(floatfmt='.3f')}
 
-Results at the 2023 holdout cutoff:
+Results at the latest retrospective cutoff ({int(core.cutoff.max())}):
 
-{holdout[['method','eligible_topics','k','spearman','top_k_overlap','random_expected_overlap']].to_markdown(index=False, floatfmt='.3f')}
+{latest_test[['method','eligible_topics','k','spearman','top_k_overlap','random_expected_overlap']].to_markdown(index=False, floatfmt='.3f')}
 
 These comparisons are associations within one field/time range. Overlapping outcome windows are not independent experiments; averaging their correlations is descriptive, not a significance test. Methods should be assessed against the baselines and variation across cutoffs, rather than selecting a favorable single result.
 
@@ -162,7 +164,7 @@ The completed run includes acquisition, normalization, analysis, validation, pub
 """
     (output / "cloud_run.md").write_text(cloud, encoding="utf-8")
     print(json.dumps({"dataset": dataset, "report": str(output / 'analysis_report.md'), "topics": len(panel.topic_id.unique()),
-                      "metadata_records": quality['retained'], "best_holdout_method": str(holdout.iloc[0]['method'])}))
+                      "metadata_records": quality['retained'], "best_latest_method": str(latest_test.iloc[0]['method'])}))
 
 
 if __name__ == "__main__":

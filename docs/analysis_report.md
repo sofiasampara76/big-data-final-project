@@ -1,5 +1,10 @@
 # Analysis report: research activity and indicators
 
+> Historical reference: the measurements below predate the scoring and graph correctness fixes.
+> The 22,000/5,500-work network results came from the teammate's local samples and have not been independently
+> reproduced. Fresh ingestion and report regeneration will replace these measurements after the app fixes.
+> See [the new evaluation protocol](evaluation_protocol.md) for current method definitions.
+
 ## Question and data
 
 Which interpretable indicators distinguish topic-specific growth from expansion in the surrounding field, and how do they relate to subsequent publication-share growth?

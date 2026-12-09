@@ -22,7 +22,7 @@ Expand a topic to read its description, visit OpenAlex, and inspect up to 25 pub
 
 Select a **Cutoff year** and **Ranking indicator**. The chart shows the top 15 eligible topics. Early cutoffs can have no eligible topics: the method requires six observed publication years and at least 100 publications in the recent three-year window.
 
-**Explain a topic** shows its composite and component percentile contributions. Percentiles express position among eligible topics at the cutoff; scores are not probabilities. The ranking-agreement expander displays indicator correlations. Growth and relative growth have identical orderings here because subtracting one common field-growth constant cannot change topic order. Their agreement is not independent evidence.
+**Explain a topic** shows its relative-growth percentile and component percentiles. Relative growth is the default ranking. An expander retains the legacy composite and, for new releases, the exploratory 50/50 relative-growth–acceleration candidate. Percentiles express position among eligible topics at the cutoff; scores are not probabilities. The ranking-agreement expander displays indicator correlations. Growth and relative growth have identical orderings because the field adjustment is common. Their agreement is not independent evidence.
 
 The **All topics, including eligibility explanations** expander includes unranked topics and their reasons. **Download cutoff indicators** exports the full cutoff table, including topics outside the chart's first 15.
 

@@ -70,11 +70,11 @@ def test_empty_and_all_null_pandas_columns(spark):
 def test_spark_topic_pairs_match_pandas(spark):
     import pandas as pd
 
-    from research_trends.network import pair_counts
-    from research_trends.spark_pipeline import topic_pairs_frame
+    from research_trends.network import pair_counts, sampled_pair_counts
+    from research_trends.spark_pipeline import sampled_topic_pairs_frame, topic_pairs_frame
 
     works = pd.DataFrame([
-        {"work_id": "W1", "year": 2018, "topic_id": "T1", "topic_ids": ["T1", "T2", "TX"], "referenced_works": []},
+        {"work_id": "W1", "year": 2018, "topic_id": "T1", "topic_ids": ["T1", "T2", "TX"], "referenced_works": ["W3"]},
         {"work_id": "W2", "year": 2020, "topic_id": "T2", "topic_ids": ["T2", "T3"], "referenced_works": ["W1", "W9"]},
         {"work_id": "W3", "year": 2022, "topic_id": "T3", "topic_ids": ["T3", "T1"], "referenced_works": ["W2", "W3"]},
     ])
@@ -87,3 +87,8 @@ def test_spark_topic_pairs_match_pandas(spark):
     spark_pairs = topic_pairs_frame(silver).toPandas()[columns].sort_values(columns).reset_index(drop=True)
     expected = pair_counts(works)[columns].sort_values(columns).reset_index(drop=True)
     pd.testing.assert_frame_equal(spark_pairs, expected, check_dtype=False)
+    assert not ((spark_pairs.layer == "citation") & (spark_pairs.year == 2018)).any()
+    sample_columns = ["sample_id", *columns]
+    actual = sampled_topic_pairs_frame(silver, samples=3).toPandas()[sample_columns].sort_values(sample_columns).reset_index(drop=True)
+    expected = sampled_pair_counts(works, samples=3)[sample_columns].sort_values(sample_columns).reset_index(drop=True)
+    pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
