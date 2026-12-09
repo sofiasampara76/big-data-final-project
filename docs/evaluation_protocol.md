@@ -52,5 +52,7 @@ rank-based metrics give the same ordering for the two targets. Their levels and 
 ## Scope of this repair PR
 
 Acceleration formulas/display and historical-classification reconstruction are unchanged; their limitations
-can be mentioned in the presentation. Local-mode hardening, new ingestion, cloud deployment and fresh report
-measurements follow later. The existing numerical report is a historical reference, not verification of these fixes.
+can be mentioned in the presentation. Local-mode hardening remains out of scope. EDA and release-readiness
+changes are included in the same PR. Fresh ingestion, publication, app deployment and report regeneration
+completed for `synevir-release-20261209`; see [cloud evidence](cloud_run.md). The protocol above was fixed
+before this release's measurements and was not selected using its outcomes.

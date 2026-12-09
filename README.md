@@ -16,9 +16,10 @@ The canonical settings are in [`config/config.yaml`](config/config.yaml). Core s
 ## Databricks deployment
 
 Review fixes on this branch use [the frozen evaluation protocol](docs/evaluation_protocol.md): relative growth
-is the primary ranking, the original composite is legacy, and the 50/50 candidate is exploratory. Historical
-report measurements predate these fixes. New ingestion and cloud deployment are deferred until the app fixes
-are complete; no fresh results are claimed by this PR.
+is the primary ranking, the original composite is legacy, and the 50/50 candidate is exploratory. Release
+`synevir-release-20261209` is published and deployed: 101 topics, 1,111 topic-year rows, 1,994,697 population
+publications and 100,000 metadata records. [Cloud evidence](docs/cloud_run.md) and the regenerated
+[analysis report](docs/analysis_report.md) identify the dataset and measurements.
 
 The normal pipeline stores datasets, checkpoints, logs, and results in Databricks. No permanent local data storage is required.
 
@@ -33,11 +34,16 @@ databricks bundle run research_pipeline --profile research-trends --var warehous
 databricks bundle run explorer --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
 ```
 
-The job runs `bootstrap → ingest_panel → ingest_works → normalize → analyze → validate → publish`. It reuses the verified `synevir-20261207` panel when its population definition matches. For a different workspace or a new population snapshot, override `panel_source_dataset` with an empty value. Every new run gets a new dataset ID by default. Use the same ID only to resume an unpublished run:
+The job runs `bootstrap → ingest_panel → ingest_works → normalize → analyze → validate → publish`. It acquires a fresh annual panel by default. To reuse a retained panel explicitly, set `panel_source_dataset`; population definitions must match. Cloud metadata is selected randomly within each year using seed 42 and durable page checkpoints. Every new run gets a new dataset ID by default. Use the same ID only to resume an unpublished run:
 
 ```powershell
 databricks bundle run research_pipeline --profile research-trends --var warehouse_id=3d8c7f41b04e5c53 --params dataset_id=your-unpublished-dataset
 ```
+
+To repair a failed task after deployment, pass the original `dataset_id` explicitly in the repair's job parameters
+and rerun only the failed task. The job's default dataset name can otherwise resolve differently during repair.
+If publication fails with MANAGE on a teammate-owned graph table, use the included app read views; publication
+grants SELECT on those owned views while preserving the shared tables and their ownership.
 
 Create the `research-trends` secret scope and save a verified OpenAlex key as `openalex-api-key`. The pipeline retrieves it through `dbutils.secrets`; the explorer never needs this key. Never put keys in source files, notebooks, job parameters, PRs, or logs. On the configured development computer, `scripts/configure_secret.py` provides an interactive masked prompt. Elsewhere use Databricks secret-management tools.
 

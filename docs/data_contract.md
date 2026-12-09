@@ -16,6 +16,12 @@ suffixes (for example, `W123...` or `T456...`), not full API URLs.
 - Every cloud output carries `dataset_id`; include it in the key when reading
   historical physical tables. Public compatibility views show only the latest
   validated, published dataset.
+- The app reads graph tables through `research_trends_app_gold_topic_pairs`,
+  `research_trends_app_gold_network_nodes`, `research_trends_app_gold_network_evaluation`,
+  and `research_trends_app_gold_network_history`. These owner-rights views expose
+  all published dataset IDs; each app query filters its pinned ID. Shared physical
+  graph tables retain their original ownership, and the app needs SELECT only on
+  the corresponding views.
 - Population counts come from the complete annual panel. The bounded metadata
   corpus is separate and must not supply population trends or denominators.
 - Missing source values remain null; do not silently replace unknown values

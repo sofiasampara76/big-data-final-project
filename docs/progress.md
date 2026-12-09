@@ -1,6 +1,6 @@
 # Team progress
 
-Shared checklist updated for the Databricks integration on 2026-12-08. Keep status and code changes in pull requests. The foundation fixture, license, and local collector remain preserved. Actual member ownership still needs team confirmation.
+Shared checklist updated for the refreshed Databricks release on 2026-12-09. Keep status and code changes in pull requests. The foundation fixture, license, and local collector remain preserved. Actual member ownership still needs team confirmation.
 
 ## Implemented and verified
 
@@ -17,6 +17,10 @@ Shared checklist updated for the Databricks integration on 2026-12-08. Keep stat
 - [x] Authorized live explorer verified against the real published dataset.
 - [x] Locked dependencies, lint, a CI configuration template, local regression tests, and Spark SQL tests.
 - [x] Executive summary, architecture, measured analysis report, product guide, and presentation/demo outline.
+- [x] Teammate EDA merged with declining-topic and growth-variability summaries preserved during report regeneration.
+- [x] Versioned scoring/evaluation corrections, whole-work graph stability, citation chronology, and tie-preserving comparisons.
+- [x] Fresh release `synevir-release-20261209`: 1,994,697 population publications and 100,000 seeded within-year metadata records.
+- [x] Nine published table contracts independently verified; source citation counts reconciled; app reads shared graph data through owned views.
 
 ## Team review and submission
 
@@ -30,7 +34,7 @@ Shared checklist updated for the Databricks integration on 2026-12-08. Keep stat
 
 ## Optional extensions
 
-- [x] Topic network (shared classification and citation layers), community/bridging metrics, historical check, explorer tab, and tests. Measured results need a new cloud run.
+- [x] Topic network (shared classification and citation layers), community/bridging metrics, historical check, explorer tab, tests, and fresh measured results.
 - [ ] Growth-classification model beyond the implemented interpretable comparisons.
 
-These extensions are not implemented features and are not required to run the core pipeline.
+The separate growth-classification model remains an optional extension and is not required to run the pipeline.

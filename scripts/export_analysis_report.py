@@ -115,7 +115,7 @@ def main():
 
 Which interpretable indicators distinguish topic-specific growth from expansion in the surrounding field, and how do they relate to subsequent publication-share growth?
 
-The frozen complete annual panel contains **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**, and **{int(panel.n.sum()):,} represented publications** in AI and computer vision, 2015Р Р†Р вЂљРІР‚Сљ2025. Eligible types are articles, reviews, preprints, and conference papers, with currently retracted records excluded. Every publication contributes to one primary topic. The taxonomy and source filters are frozen for dataset `{dataset}`. Population source completion: `{manifest['source_completed_at']}` (UTC).
+The frozen complete annual panel contains **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**, and **{int(panel.n.sum()):,} represented publications** in AI and computer vision, 2015–2025. Eligible types are articles, reviews, preprints, and conference papers, with currently retracted records excluded. Every publication contributes to one primary topic. The taxonomy and source filters are frozen for dataset `{dataset}`. Population source completion: `{manifest['source_completed_at']}` (UTC).
 
 A separate **{quality['retained']:,}-record bounded metadata corpus** supports cleaning, publication examples, and reference exploration. Its records are {selection_description} under annual caps. It is not representative; its year-balanced totals never enter trend statistics, ranking eligibility, or evaluation outcomes.
 
@@ -202,6 +202,38 @@ The system separates overall field expansion from topic share, exposes mathemati
 - Runtime/architecture and extraction limitations are documented in this repository. Source data remains in the shared Databricks workspace.
 """
     (output / "analysis_report.md").write_text(report, encoding="utf-8")
+    means = summary.spearman
+    main_rho = float(means.get("relative_growth", float("nan")))
+    volume_rho = float(means.get("volume", float("nan")))
+    candidate_rho = float(means.get("composite_candidate", float("nan")))
+    executive = f"""# Scientific Research Landscape Explorer — executive summary
+
+The project examines publication attention across Artificial Intelligence and Computer Vision, 2015–2025.
+Release `{dataset}` contains a complete panel of **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**,
+and **{int(panel.n.sum()):,} qualifying publications**, plus **{quality['retained']:,} retained metadata records.
+Metadata was {selection_description} under annual quotas. Population trends use the independent aggregate panel.
+
+Relative growth is the primary topic ranking. Absolute and relative growth have identical ordering under the shared
+field denominator; the original composite duplicates that ordering and is retained as a legacy comparison. A predefined
+50/50 relative-growth–acceleration score is exploratory. Scores describe attention, not scientific importance.
+
+For historical cutoffs 2020–2023 at the 100-publication threshold, the mean Spearman association with subsequent two-year
+share growth was **{main_rho:.3f}** for relative growth, **{volume_rho:.3f}** for publication volume, and **{candidate_rho:.3f}** for the
+exploratory candidate. Per-cutoff results and top-ten overlap are reported separately: overall ordering and identification
+of extreme winners are distinct tasks. Horizons 1/2/3 are compared on common cutoffs without selecting a favorable horizon.
+
+The metadata corpus supplies co-assignment and partial citation networks, consensus Louvain communities, participation,
+betweenness, and historical associations after accounting for growth. Communities and stability are recomputed from this
+release. Whole-work resampling, citation
+chronology checks, tie-preserving comparisons, and explicit unavailable estimates support interpretation.
+
+The explorer provides five views: findings, topic comparisons, indicators, networks, and methodology. Databricks retains
+raw inputs and versioned Delta tables; the app verifies published table contracts and uses one dataset ID across views.
+The repository contains code, tests, configuration and generated documentation. Source coverage, annual stratification,
+incomplete citations and overlapping retrospective outcomes limit generalization. See [the analysis report](analysis_report.md)
+and [cloud-run evidence](cloud_run.md) for measurements, validation, and provenance.
+"""
+    (output / "executive_summary.md").write_text(executive, encoding="utf-8")
     cloud = f"""# Verified cloud run
 
 - Dataset: `{dataset}`.
@@ -210,7 +242,7 @@ The system separates overall field expansion from topic share, exposes mathemati
 - Validation: `{json.dumps(manifest['validation']['checks'], sort_keys=True)}`.
 - Analytical fingerprint: `{fingerprint}`.
 - Raw volume: `/Volumes/{args.catalog}/{args.schema}/research_trends_raw/{dataset}`.
-- Pipeline: {manifest.get("pipeline_run_url") or "run URL not recorded"}.
+- Pipeline: {f"[completed run]({manifest['pipeline_run_url']})" if manifest.get("pipeline_run_url") else "run URL not recorded"}.
 - Explorer: [Research Landscape Explorer](https://research-landscape-synevir-7474643786169745.aws.databricksapps.com).
 
 The completed run includes acquisition, normalization, analysis, validation, publication, and the team's compatibility views. The panel lineage is preserved in cloud manifests. Regenerate this report with `uv run python scripts/export_analysis_report.py --profile research-trends` after a successful published run.

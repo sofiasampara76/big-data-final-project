@@ -32,6 +32,8 @@ def network_report(frames: dict[str, pd.DataFrame] | None, panel: pd.DataFrame, 
                      f"Mean ARI under 20 whole-work half samples: **{ari_text}**. "
                      "A citation survives a resample only if both endpoints survive.\n\n"
                      + members.to_markdown() + "\n")
+        parts.append(story.stability_step(float(ari.iloc[0]) if len(ari) else float("nan"),
+                                          current.community_stability)["text"] + "\n")
         bridges = current.dropna(subset=["participation"]).sort_values(
             ["participation", "topic_name"], ascending=[False, True]).head(5)
         parts.append("Highest observed participation:\n\n" + bridges[["topic_name", "participation", "betweenness"]]
@@ -47,7 +49,7 @@ def network_report(frames: dict[str, pd.DataFrame] | None, panel: pd.DataFrame, 
                 if layer == "citation" and metric == "external_share":
                     continue
                 thirds = story.thirds(history, metric, label, layer)
-                parts.append(story.thirds_step(thirds) + "\n")
+                parts.append(f"**{label}:** " + story.thirds_step(thirds) + "\n")
         shares = story.community_shares(panel, membership)
         if not shares.empty:
             parts.append("Community attention uses fixed all-years membership and complete annual counts.\n\n" +

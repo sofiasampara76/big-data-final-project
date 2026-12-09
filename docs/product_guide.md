@@ -4,7 +4,7 @@
 
 Open [Research Landscape Explorer](https://research-landscape-synevir-7474643786169745.aws.databricksapps.com) with an account that has access to the team's app. On first use, review Databricks' authorization page. A workspace administrator manages teammate access. Users do not enter an OpenAlex API key in the product.
 
-For release `synevir-integration-20261208`, the header shows **101 topics**, **1,991,379 publications represented** and **2015–2025**; the sidebar gives the **100,000 metadata records** of the sample. The sidebar identifies the dataset and source completion time. **Refresh published dataset** loads a newly published release. A stopped SQL warehouse may take time to start.
+For release `synevir-release-20261209`, the header shows **101 topics**, **1,994,697 publications represented** and **2015–2025**; the sidebar gives the **100,000 metadata records** of the sample. The sidebar identifies the dataset and source completion time. **Refresh published dataset** loads a newly published release and clears cached reads, including network data and publication examples. A stopped SQL warehouse may take time to start.
 
 All trends use the complete annual panel. Publication examples use the separate bounded metadata corpus. Its capped annual totals do not estimate publication volume. An explicit synthetic local preview displays a warning and must not be presented as OpenAlex findings.
 
