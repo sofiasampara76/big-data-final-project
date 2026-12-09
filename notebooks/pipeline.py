@@ -13,6 +13,7 @@ defaults = {
     "project_root": "", "dataset_id": "", "secret_scope": "research-trends",
     "secret_key": "openalex-api-key", "app_principal": "", "drift_note": "",
     "panel_source_dataset": "",
+    "pipeline_run_id": "", "pipeline_job_id": "", "workspace_host": "",
 }
 for name, default in defaults.items():
     dbutils.widgets.text(name, default)  # noqa: F821
@@ -31,8 +32,10 @@ from research_trends.spark_pipeline import Pipeline
 config = ProjectConfig.load(Path(root) / "config/config.yaml")
 if not settings["dataset_id"]:
     raise ValueError("Set dataset_id. Use the same ID to resume; use a new ID for a new frozen dataset.")
+run_url = (f"{settings['workspace_host'].rstrip('/')}/jobs/{settings['pipeline_job_id']}/runs/{settings['pipeline_run_id']}"
+           if settings["workspace_host"] and settings["pipeline_job_id"] and settings["pipeline_run_id"] else "")
 pipeline = Pipeline(spark, settings["catalog"], settings["schema"], settings["dataset_id"], config,  # noqa: F821
-                    app_principal=settings["app_principal"], drift_note=settings["drift_note"])
+                    app_principal=settings["app_principal"], drift_note=settings["drift_note"], run_url=run_url)
 stage = settings["stage"]
 if stage == "bootstrap":
     pipeline.bootstrap()

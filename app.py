@@ -13,7 +13,7 @@ from plotly.subplots import make_subplots
 
 from research_trends import story
 from research_trends.analysis import primary_evaluation
-from research_trends.data_access import WarehouseReader
+from research_trends.data_access import WarehouseReader, optional_tables
 
 st.set_page_config(page_title="Research Landscape", page_icon="◈", layout="wide")
 st.markdown("""<style>
@@ -73,8 +73,8 @@ def release():
 
 
 @st.cache_data(ttl=3600)
-def read_table(name, dataset, fingerprint):
-    return reader().read(name, dataset)
+def read_table(name, dataset, fingerprint, expected=None):
+    return reader().read(name, dataset, expected) if expected else reader().read(name, dataset)
 
 
 @st.cache_data(ttl=3600)
@@ -83,21 +83,16 @@ def publication_examples(topic, dataset, fingerprint):
 
 
 @st.cache_data(ttl=3600)
-def network_frames(dataset, fingerprint):
+def network_frames(dataset, fingerprint, expected=None):
     """Network tables arrived after the first release; older releases simply lack them."""
-    try:
-        return {name: reader().read(name, dataset) for name in NETWORK_TABLES}
-    except Exception:
-        return None
+    return optional_tables(reader(), NETWORK_TABLES, dataset, expected)
 
 
 @st.cache_data(ttl=3600)
-def network_history(dataset, fingerprint):
+def network_history(dataset, fingerprint, expected=None):
     """Per-topic rows behind the historical network test; absent from releases built before it existed."""
-    try:
-        return reader().read("gold_network_history", dataset)
-    except Exception:
-        return None
+    frames = optional_tables(reader(), ("gold_network_history",), dataset, expected)
+    return frames["gold_network_history"] if frames else None
 
 
 @st.cache_data
@@ -138,13 +133,13 @@ try:
         st.warning("Synthetic preview — these curves and evaluation results are test examples, not OpenAlex findings.")
     elif LOCAL_DIR:
         manifest = release()
-        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"]) for name in
+        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables", {}).get(name)) for name in
                   ("gold_topic_year", "gold_indicators", "gold_evaluation", "dim_topics", "gold_reconciliation")}
         st.info("Local OpenAlex build: real topic counts for the whole field, and a random sample of "
                 f"{manifest.get('metadata_records', 0):,} works for examples and the topic network.")
     else:
         manifest = release()
-        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"]) for name in
+        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables", {}).get(name)) for name in
                   ("gold_topic_year", "gold_indicators", "gold_evaluation", "dim_topics", "gold_reconciliation")}
 except Exception as exc:
     st.info("The explorer is waiting for a published dataset or an available SQL warehouse.")
@@ -160,7 +155,8 @@ panel["share_pct"] = panel.n / panel.field_n * 100
 topic_names = dict(zip(topics.topic_id, topics.topic_name, strict=True))
 FIELD = " & ".join(sorted(topics.subfield_name.dropna().unique())) if "subfield_name" in topics else "the selected field"
 FIELD_RATIO = story.field_totals(panel).iloc[-1] / story.field_totals(panel).iloc[0]
-SAMPLE = "a random sample" if manifest.get("collection_mode") == "local_random_sample" else "the bounded metadata corpus"
+SAMPLE = ("a seeded sample within each year" if manifest.get("metadata_selection") == "random" else
+          "a random sample" if manifest.get("collection_mode") == "local_random_sample" else "the bounded metadata corpus")
 eyebrow.markdown(f'<div class="eyebrow">SCIENTIFIC RESEARCH · {int(panel.year.min())}–{int(panel.year.max())}</div>',
                  unsafe_allow_html=True)
 lead.markdown(f'<div class="lead">Which research topics in {FIELD} are really gaining attention, could we have seen it '
@@ -177,6 +173,10 @@ with st.sidebar:
     if st.button("Refresh published dataset", width="stretch"):
         release.clear()
         read_table.clear()
+        publication_examples.clear()
+        network_frames.clear()
+        network_history.clear()
+        layout.clear()
         st.rerun()
     st.divider()
     st.caption("Retrospective analysis under current topic classifications. Scores describe attention and growth, not scientific importance.")
@@ -185,8 +185,13 @@ a, b, c = st.columns(3)
 a.metric("Topics in the panel", f"{panel.topic_id.nunique():,}")
 b.metric("Publications represented", f"{int(panel.n.sum()):,}")
 c.metric("Publication years", f"{int(panel.year.min())}–{int(panel.year.max())}")
-network = ({name: frames[name] for name in NETWORK_TABLES} if DEMO else
-           network_frames(manifest["dataset_id"], manifest["fingerprint"]))
+network_error = None
+try:
+    network = ({name: frames[name] for name in NETWORK_TABLES} if DEMO else
+               network_frames(manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables")))
+except Exception:
+    network, network_error = None, "Network data could not be loaded. Check warehouse permissions/availability and refresh."
+    st.error(network_error)
 if network is not None and network["gold_network_nodes"].empty:
     network = None
 howto("<b>Start with Key findings</b>: four steps that answer the question above, each with the chart behind it. "
@@ -270,7 +275,7 @@ with findings:
     position = story.network_position(network["gold_network_nodes"], signals, network["gold_network_evaluation"])         if network else None
     if position is None:
         st.subheader("4 · Research communities")
-        st.info("This dataset has no topic network yet, so this step cannot be shown.")
+        st.info(network_error or "This dataset has no topic network yet, so this step cannot be shown.")
     else:
         step = story.network_step(position)
         conclusions.append(step["conclusion"])
@@ -396,14 +401,15 @@ with network_tab:
           "connecting topics grow faster — the third question of our proposal. Each sentence below is computed "
           "from the data.")
     if not network:
-        st.info("This published dataset has no topic network yet. Run the pipeline again to compute it.")
+        st.info(network_error or "This published dataset has no topic network yet. Run the pipeline again to compute it.")
     else:
         layer = st.radio("Link two topics when…", list(LAYER_LABELS), horizontal=True,
                          format_func={"co_assignment": "OpenAlex assigns both to the same paper",
                                       "citation": "papers of one cite papers of the other"}.get)
         layer_phrase = ("Topics are linked when OpenAlex assigns them to the same paper." if layer == "co_assignment"
                         else "Topics are linked when papers of one cite papers of the other.")
-        corpus = ("a random sample of works" if manifest.get("collection_mode") == "local_random_sample"
+        corpus = ("a seeded sample within each publication year" if manifest.get("metadata_selection") == "random" else
+                  "a random sample of works" if manifest.get("collection_mode") == "local_random_sample"
                   else "the bounded metadata corpus")
         st.caption(f"Links come from {corpus} ({manifest.get('metadata_records', 0):,} works), so this is not the "
                    "complete graph; link strengths depend on the sample size. Citations count only references whose "
@@ -605,10 +611,16 @@ with network_tab:
         metric_choice = st.radio("Network measure to test",
                                  [m for m in METRIC_LABELS if layer == "co_assignment" or m != "external_share"],
                                  format_func=METRIC_LABELS.get, horizontal=True)
-        history_table = network_history(manifest["dataset_id"], manifest["fingerprint"]) if not DEMO else \
-            frames.get("gold_network_history")
+        history_error = None
+        try:
+            history_table = network_history(manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables")) if not DEMO else \
+                frames.get("gold_network_history")
+        except Exception:
+            history_table, history_error = None, "Network history could not be loaded. Check warehouse permissions/availability and refresh."
+            st.error(history_error)
         if history_table is None or history_table.empty:
-            st.info("This release has no per-topic history yet; rerun the pipeline to see the comparison by thirds.")
+            if not history_error:
+                st.info("This release has no per-topic history yet; rerun the pipeline to see the comparison by thirds.")
         else:
             split = story.thirds(history_table, metric_choice, METRIC_LABELS[metric_choice], layer)
             st.markdown(story.thirds_step(split))

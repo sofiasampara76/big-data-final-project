@@ -23,12 +23,14 @@ def primary_evaluation(frame: pd.DataFrame) -> pd.DataFrame:
     return frame[frame.evaluation_set.isna() | frame.evaluation_set.eq("primary")].copy()
 
 
-def validate_panel(panel: pd.DataFrame, config: ProjectConfig) -> None:
+def validate_panel(panel: pd.DataFrame, config: ProjectConfig, expected_topics=None) -> None:
     required = {"topic_id", "topic_name", "year", "n", "field_n"}
     if not required <= set(panel):
         raise ValueError(f"Missing panel columns: {sorted(required - set(panel))}")
     if panel.empty or panel.duplicated(["topic_id", "year"]).any():
         raise ValueError("Panel is empty or contains duplicate topic-year rows")
+    if expected_topics is not None and set(panel.topic_id) != set(expected_topics):
+        raise ValueError("Panel topic IDs differ from the frozen taxonomy")
     if panel[list(required)].isna().any().any():
         raise ValueError("Panel contains missing required values")
     for column in ("year", "n", "field_n"):
@@ -188,6 +190,10 @@ def analytic_fingerprint(frames: dict[str, pd.DataFrame]) -> str:
         clean = frame.reindex(sorted(frame.columns), axis=1).copy()
         clean = clean.sort_values(list(clean.columns), na_position="last").reset_index(drop=True)
         payload = json.loads(clean.to_json(orient="records", double_precision=12))
+        # SQL/Arrow may return nullable integer columns as floats. Hash numeric values,
+        # not that transport-specific dtype (1 and 1.0 represent the same value).
+        payload = [{key: int(value) if isinstance(value, float) and value.is_integer() else value
+                    for key, value in row.items()} for row in payload]
         digest.update(name.encode())
         digest.update(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
     return digest.hexdigest()

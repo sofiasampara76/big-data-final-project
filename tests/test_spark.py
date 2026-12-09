@@ -92,3 +92,18 @@ def test_spark_topic_pairs_match_pandas(spark):
     actual = sampled_topic_pairs_frame(silver, samples=3).toPandas()[sample_columns].sort_values(sample_columns).reset_index(drop=True)
     expected = sampled_pair_counts(works, samples=3)[sample_columns].sort_values(sample_columns).reset_index(drop=True)
     pd.testing.assert_frame_equal(actual, expected, check_dtype=False)
+
+
+def test_published_fingerprint_survives_sql_round_trip(spark):
+    import pandas as pd
+
+    from research_trends.analysis import analytic_fingerprint
+    from research_trends.data_access import validate_table
+    from research_trends.spark_pipeline import frame_from_pandas
+
+    frame = pd.DataFrame({"topic_id": ["T1", "T2"], "rank": pd.Series([1, None], dtype="Int64"),
+                          "score": [.25, float("nan")], "eligible": [True, False]})
+    expected = {"name": "gold_indicators", "rows": 2, "columns": list(frame.columns),
+                "fingerprint": analytic_fingerprint({"gold_indicators": frame})}
+    returned = frame_from_pandas(spark, frame).toPandas().assign(dataset_id="release")
+    validate_table(returned, "release", expected)

@@ -91,13 +91,21 @@ class OpenAlexClient:
 
 def _list_all(client, endpoint, params):
     cursor, seen = "*", set()
+    expected, retrieved = None, 0
     while True:
         result = client.get(endpoint, {**params, "per_page": 100, "cursor": cursor})
         if "results" not in result:
             raise IngestionError("List response is missing results")
+        count = result.get("meta", {}).get("count")
+        if count is None or (expected is not None and count != expected):
+            raise IngestionError("Taxonomy response is missing a stable total count")
+        expected = count
+        retrieved += len(result["results"])
         yield from result["results"]
         nxt = result.get("meta", {}).get("next_cursor")
         if not nxt:
+            if retrieved != expected:
+                raise IngestionError("Incomplete taxonomy listing; no panel will be constructed")
             break
         if nxt in seen or not result["results"]:
             raise IngestionError("Invalid or cycling pagination cursor")
@@ -218,19 +226,27 @@ def ingest_works(client: OpenAlexClient, store: Store, run: str, config: Project
     if not store.exists(config_key) or read_json(store, config_key)["fingerprint"] != config.fingerprint:
         raise IngestionError("Acquire the panel first with the same dataset configuration")
     total, pages_used, partition_results = 0, 0, []
+    random_selection = config.collection_mode == "bounded" and config.metadata_selection == "random"
     quotient, remainder = divmod(config.collection_limit, len(config.years))
     for year_index, year in enumerate(config.years):
         target = quotient + (year_index < remainder) if config.collection_mode == "bounded" else None
         commits_prefix = f"{run}/commits/year={year}"
         commits = [read_json(store, key) for key in store.list(commits_prefix) if key.endswith(".json")]
         commits.sort(key=lambda x: x["batch_index"])
-        cursor, batch_index, partition_count, complete = "*", 0, 0, False
-        seen_cursors = {"*"}
+        cursor, batch_index, partition_count, complete = "1" if random_selection else "*", 0, 0, False
+        seen_cursors, seen_ids = {cursor}, set()
         for commit in commits:
             if commit["batch_index"] != batch_index or commit["start_cursor"] != cursor:
                 raise IngestionError("Broken checkpoint chain")
-            if hashlib.sha256(store.read(commit["data_key"])).hexdigest() != commit["sha256"]:
+            durable_data = store.read(commit["data_key"])
+            if hashlib.sha256(durable_data).hexdigest() != commit["sha256"]:
                 raise IngestionError("Committed batch checksum mismatch")
+            if random_selection:
+                for line in gzip.decompress(durable_data).splitlines():
+                    work_id = json.loads(line)["id"]
+                    if work_id in seen_ids:
+                        raise IngestionError("Duplicate work in committed random sample")
+                    seen_ids.add(work_id)
             cursor, complete = commit["next_cursor"], commit["complete"]
             partition_count += commit["records"]
             batch_index += 1
@@ -244,14 +260,27 @@ def ingest_works(client: OpenAlexClient, store: Store, run: str, config: Project
                     break
                 params = {"filter": config.work_filter(year, case=config.collection_mode == "complete_cases",
                                                        subfield="|".join(config.subfields) if config.collection_mode == "bounded" else None),
-                          "select": WORK_FIELDS, "per_page": 100, "cursor": cursor}
-                if target is not None:
+                          "select": WORK_FIELDS, "per_page": 100}
+                if random_selection:
+                    params.update(sample=target, seed=config.sampling_seed, page=int(cursor))
+                else:
+                    params["cursor"] = cursor
+                if target is not None and not random_selection:
                     params["sort"] = "publication_date:asc"
                 response = client.get("/works", params)
-                if "results" not in response or "next_cursor" not in response.get("meta", {}):
+                if "results" not in response or (not random_selection and "next_cursor" not in response.get("meta", {})):
                     raise IngestionError("Work response is missing pagination fields")
                 rows = response["results"]
-                nxt = response["meta"]["next_cursor"]
+                if random_selection:
+                    if response.get("meta", {}).get("count") != target:
+                        raise IngestionError("Random sample response does not match the requested annual size")
+                    ids = [row.get("id") for row in rows]
+                    if None in ids or len(ids) != len(set(ids)) or seen_ids.intersection(ids):
+                        raise IngestionError("Random sample contains duplicate/missing work IDs; restart under a new dataset ID")
+                    seen_ids.update(ids)
+                    nxt = str(int(cursor) + 1) if partition_count + len(works) + len(rows) < target else None
+                else:
+                    nxt = response["meta"]["next_cursor"]
                 if nxt and (nxt in seen_cursors or not rows):
                     raise IngestionError("Invalid or repeated work cursor")
                 if target is not None:
@@ -272,6 +301,7 @@ def ingest_works(client: OpenAlexClient, store: Store, run: str, config: Project
             commit = {"batch_index": batch_index, "data_key": data_key,
                       "sha256": hashlib.sha256(compressed).hexdigest(), "records": len(works),
                       "page_counts": page_counts, "start_cursor": start_cursor, "next_cursor": cursor,
+                      "pagination": "page" if random_selection else "cursor",
                       "complete": complete, "committed_at": utc_now()}
             write_json(store, f"{commits_prefix}/batch-{batch_index:06d}.json", commit)
             partition_count += len(works)
@@ -283,9 +313,20 @@ def ingest_works(client: OpenAlexClient, store: Store, run: str, config: Project
         if max_pages is not None and pages_used >= max_pages:
             break
     full = len(partition_results) == len(config.years) and all(p["complete"] for p in partition_results)
+    panel_key = f"{run}/panel/complete.json"
+    if store.exists(panel_key):
+        population = {}
+        for row in read_json(store, panel_key)["records"]:
+            population[row["year"]] = population.get(row["year"], 0) + row["n"]
+        for partition in partition_results:
+            count = population[partition["year"]]
+            partition["population_records"] = count
+            partition["sampling_fraction" if random_selection else "coverage_fraction"] = partition["records"] / count
     result = {"dataset_id": run, "records": total, "partitions": partition_results,
               "complete": full, "sample": max_pages is not None, "updated_at": utc_now(),
               "collection_mode": config.collection_mode, "population_complete": config.collection_mode == "complete_cases",
-              "selection": "earliest publication dates per year; bounded, not representative" if config.collection_mode == "bounded" else "complete case-topic extraction"}
+              "selection_strategy": "random_within_year" if random_selection else "publication_date" if config.collection_mode == "bounded" else "complete_cases",
+              "sampling_seed": config.sampling_seed if random_selection else None,
+              "selection": f"seeded random sample within each year (seed={config.sampling_seed}); annual quotas, not a uniform population sample" if random_selection else "earliest publication dates per year; bounded, not representative" if config.collection_mode == "bounded" else "complete case-topic extraction"}
     write_json(store, f"{run}/works_manifest.json", result)
     return result

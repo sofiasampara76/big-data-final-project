@@ -196,13 +196,14 @@ def topic_names_frame(silver):
 
 class Pipeline:
     def __init__(self, spark, catalog: str, schema: str, run: str, config: ProjectConfig,
-                 *, app_principal: str = "", drift_note: str = ""):
+                 *, app_principal: str = "", drift_note: str = "", run_url: str = ""):
         self.spark, self.config, self.run = spark, config, dataset_id(run)
         self.namespace = f"{identifier(catalog)}.{identifier(schema)}"
         self.catalog, self.schema = catalog, schema
         self.volume = f"/Volumes/{catalog}/{schema}/{VOLUME_NAME}"
         self.store = FileStore(self.volume)
         self.app_principal, self.drift_note = app_principal, drift_note.strip()
+        self.run_url = run_url
 
     def table(self, name: str) -> str:
         return f"{self.namespace}.{identifier(TABLE_PREFIX + name)}"
@@ -266,7 +267,8 @@ class Pipeline:
         if not panel_data.get("complete") or panel_data["config_fingerprint"] != self.config.fingerprint:
             raise ValueError("Missing or incompatible completed panel")
         panel = pd.DataFrame(panel_data["records"])
-        validate_panel(panel, self.config)
+        expected_topics = {t["id"].rsplit("/", 1)[-1] for t in panel_data["topics"]}
+        validate_panel(panel, self.config, expected_topics)
         topic_rows = [{"topic_id": t["id"].rsplit("/", 1)[-1], "topic_name": t["display_name"],
                        "description": t.get("description", ""), "subfield_name": t["subfield"]["display_name"],
                        "subfield_id": t["subfield"]["id"].rsplit("/", 1)[-1],
@@ -288,6 +290,7 @@ class Pipeline:
         reconciliation = expected.merge(counts, on=["topic_id", "year"], how="left").fillna({"count": 0})
         reconciliation["difference"] = reconciliation["count"].astype(int) - reconciliation.n
         self.write("gold_reconciliation", frame_from_pandas(self.spark, reconciliation))
+        outputs["gold_reconciliation"] = reconciliation
         # Pair aggregation runs in Spark; only the small topic-pair table reaches the driver.
         pairs = topic_pairs_frame(silver).toPandas()
         names = topic_names_frame(silver).toPandas()
@@ -304,13 +307,18 @@ class Pipeline:
             code_hash.update(source.read_bytes())
         write_json(self.store, f"{self.run}/analysis_manifest.json", {
             "dataset_id": self.run, "fingerprint": fingerprint, "computed_at": utc_now(),
+            "fingerprint_version": "numeric-canonical-v2",
             "scoring_version": SCORING_VERSION, "evaluation_version": EVALUATION_VERSION,
             "network_quality": {"future_citations_excluded": int(future_citations)},
+            "pipeline_run_url": self.run_url,
+            "tables": {name: {"name": name, "rows": len(frame), "columns": sorted(frame.columns),
+                              "fingerprint": analytic_fingerprint({name: frame})} for name, frame in outputs.items()},
             "config": asdict(self.config), "panel_topics": panel.topic_id.nunique(),
             "panel_works": int(panel.n.sum()), "source_completed_at": panel_data["completed_at"],
             "case_count_differences": int((reconciliation.difference != 0).sum()),
             "coverage_exceeds_population": int((reconciliation.difference > 0).sum()),
             "metadata_records": int(counts['count'].sum()), "collection_mode": self.config.collection_mode,
+            "metadata_selection": self.config.metadata_selection, "sampling_seed": self.config.sampling_seed,
             "population_complete": self.config.collection_mode == "complete_cases", "code_fingerprint": code_hash.hexdigest()})
         return fingerprint
 
@@ -318,9 +326,19 @@ class Pipeline:
         quality = read_json(self.store, f"{self.run}/quality.json")
         manifest = read_json(self.store, f"{self.run}/analysis_manifest.json")
         works = read_json(self.store, f"{self.run}/works_manifest.json")
-        validate_panel(self.read("gold_topic_year").drop("dataset_id").toPandas(), self.config)
+        panel_data = read_json(self.store, f"{self.run}/panel/complete.json")
+        expected_topics = {t["id"].rsplit("/", 1)[-1] for t in panel_data["topics"]}
+        validate_panel(self.read("gold_topic_year").drop("dataset_id").toPandas(), self.config, expected_topics)
+        from research_trends.data_access import validate_table
+
+        frames = {}
+        for name, expected in manifest.get("tables", {}).items():
+            frame = self.read(name).toPandas()
+            validate_table(frame, self.run, expected)
+            frames[name] = frame[expected["columns"]]
         checks = {"complete_extraction": works["complete"] and not works["sample"],
                   "valid_records": quality["retained"] > 0 and quality["rejected"] == 0,
+                  "analytical_tables": bool(frames) and analytic_fingerprint(frames) == manifest["fingerprint"],
                   "unique_work_ids": self.read("silver_works").groupBy("work_id").count().filter("count > 1").count() == 0,
                   "reconciled_counts": ((manifest["coverage_exceeds_population"] == 0) if self.config.collection_mode == "bounded"
                                          else manifest["case_count_differences"] == 0) or bool(self.drift_note)}

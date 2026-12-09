@@ -73,3 +73,41 @@ def test_older_release_uses_relative_growth_without_new_columns(monkeypatch, nul
     method = next(s for s in app.selectbox if s.label == "Ranking indicator")
     assert method.value == "relative_growth"
     assert not any("Exploratory" in value for value in method.options)
+
+
+def test_network_query_failure_is_visible_and_refresh_recovers(monkeypatch):
+    import streamlit as st
+
+    from research_trends import data_access, demo
+
+    frames, manifest = demo.demo_data()
+    st.cache_resource.clear()
+    st.cache_data.clear()
+
+    class Reader:
+        def __init__(self, *args):
+            self.failed_once = False
+
+        def release(self):
+            return manifest
+
+        def read(self, name, *args):
+            if name == "gold_network_nodes" and not self.failed_once:
+                self.failed_once = True
+                raise data_access.QueryError("temporary warehouse failure")
+            return frames[name].copy()
+
+        def examples(self, *args):
+            return frames["gold_topic_year"].iloc[:0]
+
+    monkeypatch.setattr(data_access, "WarehouseReader", Reader)
+    monkeypatch.setenv("RESEARCH_DEMO", "0")
+    monkeypatch.delenv("RESEARCH_LOCAL_DIR", raising=False)
+    app = AppTest.from_file(str(Path(__file__).parents[1] / "app.py"), default_timeout=60).run()
+    assert not app.exception
+    assert any("Network data could not be loaded" in message.value for message in app.error)
+    next(b for b in app.button if b.label == "Refresh published dataset").click().run()
+    assert not app.exception
+    assert not any("Network data could not be loaded" in message.value for message in app.error)
+    st.cache_resource.clear()
+    st.cache_data.clear()

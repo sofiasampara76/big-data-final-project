@@ -113,7 +113,7 @@ def test_aggregate_gap_never_becomes_zero(tmp_path):
 
         def get(self, endpoint, params):
             if endpoint == "/topics":
-                return {"meta": {"next_cursor": None}, "results": [
+                return {"meta": {"next_cursor": None, "count": 1}, "results": [
                     {"id": "T1", "display_name": "One", "subfield": {"id": "1702"}}]}
             return {"meta": {"count": 10}, "group_by": [{"key": "T1", "count": 9}]}
 

@@ -66,6 +66,12 @@ resources:
           default: ${var.schema}
         - name: project_root
           default: ${workspace.file_path}
+        - name: pipeline_run_id
+          default: '{{job.run_id}}'
+        - name: pipeline_job_id
+          default: '{{job.id}}'
+        - name: workspace_host
+          default: ${workspace.host}
         - name: secret_scope
           default: ${var.secret_scope}
         - name: secret_key
@@ -75,7 +81,7 @@ resources:
         - name: drift_note
           default: ''
         - name: panel_source_dataset
-          default: synevir-20261207
+          default: ''
       environments:
         - environment_key: research
           spec:
@@ -86,6 +92,7 @@ resources:
               - pandas==2.3.3
               - scipy==1.18.1
               - PyYAML==6.0.4
+              - networkx==3.7
       tasks:
         - task_key: bootstrap
           environment_key: research

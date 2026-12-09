@@ -33,6 +33,8 @@ class ProjectConfig:
     batch_pages: int = 10
     collection_mode: str = "complete_cases"
     collection_limit: int = 100000
+    metadata_selection: str = "publication_date"
+    sampling_seed: int = 42
 
     def __post_init__(self):
         if not 1900 <= self.start_year <= self.end_year <= 2100:
@@ -57,6 +59,12 @@ class ProjectConfig:
             raise ValueError("collection_mode must be bounded or complete_cases")
         if self.collection_limit < len(self.years):
             raise ValueError("collection_limit must allow at least one work per year")
+        if self.metadata_selection not in {"publication_date", "random"}:
+            raise ValueError("metadata_selection must be publication_date or random")
+        if not isinstance(self.sampling_seed, int) or not 0 <= self.sampling_seed < 2 ** 31:
+            raise ValueError("sampling_seed must be a nonnegative 32-bit integer")
+        if self.metadata_selection == "random" and -(-self.collection_limit // len(self.years)) > 10000:
+            raise ValueError("Random metadata selection supports at most 10000 works per year")
         for cutoff in self.evaluation_cutoffs:
             if cutoff - 2 * self.window + 1 < self.start_year or cutoff + self.outcome_horizon > self.end_year:
                 raise ValueError(f"Cutoff {cutoff} has insufficient history or outcome data")
@@ -83,6 +91,8 @@ class ProjectConfig:
                 "batch_pages": api.get("batch_pages", 10),
                 "collection_mode": api.get("collection_mode", "bounded"),
                 "collection_limit": api.get("collection_limit", 100000),
+                "metadata_selection": api.get("metadata_selection", "publication_date"),
+                "sampling_seed": api.get("sampling_seed", 42),
             }
         unknown = set(data) - {f.name for f in fields(cls)}
         if unknown:

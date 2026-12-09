@@ -15,7 +15,8 @@ from databricks.sdk import WorkspaceClient  # noqa: E402
 from matplotlib.ticker import PercentFormatter  # noqa: E402
 
 from research_trends.analysis import latest_topic_summaries, primary_evaluation
-from research_trends.data_access import WarehouseReader  # noqa: E402
+from research_trends.data_access import WarehouseReader, optional_tables
+from research_trends.reporting import network_report
 
 
 def main():
@@ -31,9 +32,21 @@ def main():
     if manifest.get("synthetic"):
         raise ValueError("A synthetic dataset cannot be used to produce the research report")
     dataset, fingerprint = manifest["dataset_id"], manifest["fingerprint"]
-    panel = reader.read("gold_topic_year", dataset)
-    signals = reader.read("gold_indicators", dataset)
-    evaluation = reader.read("gold_evaluation", dataset)
+    expected = manifest.get("tables", {})
+    panel = reader.read("gold_topic_year", dataset, expected.get("gold_topic_year"))
+    signals = reader.read("gold_indicators", dataset, expected.get("gold_indicators"))
+    evaluation_all = reader.read("gold_evaluation", dataset, expected.get("gold_evaluation"))
+    evaluation = primary_evaluation(evaluation_all)
+    network = optional_tables(reader, ("gold_topic_pairs", "gold_network_nodes", "gold_network_evaluation", "gold_network_history"), dataset, expected)
+    network_section = network_report(network, panel, manifest)
+    selection = manifest.get("metadata_selection", "publication_date")
+    selection_description = (f"selected randomly within each year using seed {manifest.get('sampling_seed', 'unknown')}"
+                             if selection == "random" else "selected in publication-date order")
+    horizon_sensitivity = (evaluation_all[evaluation_all.evaluation_set == "horizon_sensitivity"]
+                           if "evaluation_set" in evaluation_all else evaluation_all.iloc[:0])
+    horizon_table = (horizon_sensitivity[horizon_sensitivity.threshold == 100]
+                     .groupby(["horizon", "method"])[["spearman", "top_k_overlap"]].mean().to_markdown(floatfmt=".3f")
+                     if not horizon_sensitivity.empty else "Not recorded for this release.")
     output = Path(args.output)
     figures = output / "figures"
     figures.mkdir(parents=True, exist_ok=True)
@@ -102,9 +115,9 @@ def main():
 
 Which interpretable indicators distinguish topic-specific growth from expansion in the surrounding field, and how do they relate to subsequent publication-share growth?
 
-The frozen complete annual panel contains **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**, and **{int(panel.n.sum()):,} represented publications** in AI and computer vision, 2015РІР‚вЂњ2025. Eligible types are articles, reviews, preprints, and conference papers, with currently retracted records excluded. Every publication contributes to one primary topic. The taxonomy and source filters are frozen for dataset `{dataset}`. Population source completion: `{manifest['source_completed_at']}` (UTC).
+The frozen complete annual panel contains **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**, and **{int(panel.n.sum()):,} represented publications** in AI and computer vision, 2015Р Р†Р вЂљРІР‚Сљ2025. Eligible types are articles, reviews, preprints, and conference papers, with currently retracted records excluded. Every publication contributes to one primary topic. The taxonomy and source filters are frozen for dataset `{dataset}`. Population source completion: `{manifest['source_completed_at']}` (UTC).
 
-A separate **{quality['retained']:,}-record bounded metadata corpus** supports cleaning, publication examples, and reference exploration. Its records are selected in publication-date order under annual caps. It is not representative; its year-balanced totals never enter trend statistics, ranking eligibility, or evaluation outcomes.
+A separate **{quality['retained']:,}-record bounded metadata corpus** supports cleaning, publication examples, and reference exploration. Its records are {selection_description} under annual caps. It is not representative; its year-balanced totals never enter trend statistics, ranking eligibility, or evaluation outcomes.
 
 ## Publication activity
 
@@ -156,6 +169,14 @@ Results at the latest retrospective cutoff ({int(core.cutoff.max())}):
 
 These comparisons are associations within one field/time range. Overlapping outcome windows are not independent experiments; averaging their correlations is descriptive, not a significance test. Methods should be assessed against the baselines and variation across cutoffs, rather than selecting a favorable single result.
 
+{network_section}
+
+## Outcome-horizon sensitivity
+
+These horizons use common feasible cutoffs; these rows are separate from the primary evaluation.
+
+{horizon_table}
+
 ## Sensitivity and quality
 
 The composite was repeated at volume thresholds 50, 100, and 200. The table averages each measure across the same four cutoffs; changing eligible populations also changes the interpretation of top-k overlap.
@@ -174,6 +195,7 @@ The system separates overall field expansion from topic share, exposes mathemati
 
 - Dataset: `{dataset}`.
 - Analytical fingerprint: `{fingerprint}`.
+- Scoring version: `{manifest.get("scoring_version", "legacy")}`.
 - Code fingerprint at analysis: `{manifest.get('code_fingerprint','not recorded')}`.
 - Validation: all required checks passed before publication.
 - Source: [OpenAlex](https://openalex.org/), CC0; [topic definitions](https://help.openalex.org/data/topics/), [work attributes](https://help.openalex.org/data/works/attributes/).
@@ -188,7 +210,7 @@ The system separates overall field expansion from topic share, exposes mathemati
 - Validation: `{json.dumps(manifest['validation']['checks'], sort_keys=True)}`.
 - Analytical fingerprint: `{fingerprint}`.
 - Raw volume: `/Volumes/{args.catalog}/{args.schema}/research_trends_raw/{dataset}`.
-- Pipeline: [successful end-to-end run](https://dbc-ba2c09c8-8774.cloud.databricks.com/jobs/1020130096899388/runs/853594980848336?o=7474643786169745).
+- Pipeline: {manifest.get("pipeline_run_url") or "run URL not recorded"}.
 - Explorer: [Research Landscape Explorer](https://research-landscape-synevir-7474643786169745.aws.databricksapps.com).
 
 The completed run includes acquisition, normalization, analysis, validation, publication, and the team's compatibility views. The panel lineage is preserved in cloud manifests. Regenerate this report with `uv run python scripts/export_analysis_report.py --profile research-trends` after a successful published run.
