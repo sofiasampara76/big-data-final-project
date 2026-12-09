@@ -31,7 +31,7 @@ databricks auth login --host https://dbc-ba2c09c8-8774.cloud.databricks.com --pr
 databricks bundle validate --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
 databricks bundle deploy --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
 databricks bundle run research_pipeline --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
-databricks apps deploy research-landscape-synevir --git-branch feature/scoring-graph-fixes --profile research-trends
+databricks apps deploy research-landscape-synevir --git-branch main --profile research-trends
 ```
 
 The job runs `bootstrap → ingest_panel → ingest_works → normalize → analyze → validate → publish`. It acquires a fresh annual panel by default. To reuse a retained panel explicitly, set `panel_source_dataset`; population definitions must match. Cloud metadata is selected randomly within each year using seed 42 and durable page checkpoints. Every new run gets a new dataset ID by default. Use the same ID only to resume an unpublished run:
@@ -57,11 +57,11 @@ Create the `research-trends` secret scope and save a verified OpenAlex key as `o
 
 The prefix isolates this project from other work in the shared schema. [`docs/data_contract.md`](docs/data_contract.md) lists public interfaces. App reads are pinned to a published dataset ID; failed or partial runs do not replace the displayed dataset. Published datasets are immutable.
 
-The explorer deploys directly from the public GitHub repository and `feature/scoring-graph-fixes`. Commit and push app changes before deploying. The `databricks apps deploy ... --git-branch ...` command above or the app Overview page's **Deploy → From Git** pulls the selected branch and records its resolved commit. To deploy an exact revision, use `databricks apps deploy research-landscape-synevir --git-commit <sha> --profile research-trends`.
+The explorer deploys directly from the public GitHub repository and `main` after integration changes are reviewed. Commit and push app changes before deploying. The `databricks apps deploy ... --git-branch main ...` command above or the app Overview page's **Deploy → From Git** pulls the selected branch and records its resolved commit. To deploy an exact revision, use `databricks apps deploy research-landscape-synevir --git-commit <sha> --profile research-trends`.
 
 The root `app.yaml` defines the Streamlit command and `workspace.default` data location for UI/API deployments. For another catalog/schema, update these environment values as well as the bundle variables. The app uses `pyproject.toml`, `uv.lock`, and `.python-version` for the Python 3.12 environment. The optional pip export is named `requirements-local.txt` so Apps selects the locked uv environment. Update dependencies through `uv`, regenerate that export if needed, then commit, push and deploy.
 
-Deployments are manual: GitHub auto-deploy on push requires a private repository, whereas this repository is public. See [Databricks Git deployment](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy). The bundle manages the notebook job; the existing Git-backed app is managed through Databricks Apps and deployed with the explicit `apps deploy` command. This avoids the current API restriction on setting a manual `git_source` during bundle app updates. The app was unbound from bundle state without deleting or recreating it; its service-principal client ID is the bundle's `app_principal` variable. Notebook job files continue to synchronize through the bundle; app deployment does not start acquisition or change the published dataset. After the team's PR chain is merged, deploy the agreed shared branch instead.
+Deployments are manual: GitHub auto-deploy on push requires a private repository, whereas this repository is public. See [Databricks Git deployment](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy). The bundle manages the notebook job; the existing Git-backed app is managed through Databricks Apps and deployed with the explicit `apps deploy` command. This avoids the current API restriction on setting a manual `git_source` during bundle app updates. The app was unbound from bundle state without deleting or recreating it; its service-principal client ID is the bundle's `app_principal` variable. Notebook job files continue to synchronize through the bundle; app deployment does not start acquisition or change the published dataset. For a hosted deployment, use `main` only after the agreed code review and test checks have passed.
 
 These commands target the team's existing workspace and app. If provisioning a separate workspace, create a Git-backed app first, add the `sql-warehouse` resource with CAN_USE, and set `app_principal` to its service-principal client ID before running the pipeline. App users need CAN_USE; the repository link alone does not grant app access.
 
@@ -100,7 +100,7 @@ $env:RESEARCH_DEMO = '1'
 uv run streamlit run app.py
 ```
 
-Tests cover temporal isolation, panel integrity, bounded-corpus labeling, quota/retry handling, checkpoint interruption/recovery, Spark normalization, and UI states. `config/ci-checks.example.yaml` provides the non-Spark GitHub Actions configuration. A maintainer with workflow permissions can enable it by copying it to `.github/workflows/checks.yml`; the current CLI authorization cannot publish workflow files.
+Tests cover temporal isolation, panel integrity, bounded-corpus labeling, quota/retry handling, checkpoint interruption/recovery, Spark normalization, and UI states. `.github/workflows/checks.yml` runs Ruff and the non-Spark test suite for pushes and pull requests. Workflow execution is controlled by repository Actions settings and requires branch protection to be configured by a repository administrator.
 
 The original local collector remains an optional fallback:
 
@@ -130,7 +130,7 @@ docs/                   Data contract, architecture, reports, product guide, pro
 data/sample/            Tracked 5,000-record development fixture
 ```
 
-Start with the [executive summary](docs/executive_summary.md), [architecture](docs/architecture.md), [analysis report](docs/analysis_report.md), [product guide](docs/product_guide.md), and [verified cloud run](docs/cloud_run.md). [Presentation notes](docs/presentation_notes.md) provide a timed demo outline.
+Start with the [executive summary](docs/executive_summary.md), [architecture](docs/architecture.md), [analysis report](docs/analysis_report.md), [product guide](docs/product_guide.md), [data-quality report](docs/data_quality.md), [fresh-machine validation](docs/fresh_validation.md), and [verified cloud run](docs/cloud_run.md). [Presentation notes](docs/presentation_notes.md) provide a timed demo outline.
 
 See [`docs/integration.md`](docs/integration.md) for integration decisions and [`CONTRIBUTING.md`](CONTRIBUTING.md) for branch/PR conventions. The teammate's original ingestion report is retained as historical provenance for a different local extract.
 
