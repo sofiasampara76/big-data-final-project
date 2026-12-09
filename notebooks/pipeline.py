@@ -5,6 +5,7 @@
 # MAGIC Raw data persists in a Unity Catalog volume. No local dataset is required.
 
 # COMMAND ----------
+
 import sys
 from pathlib import Path
 
@@ -24,6 +25,7 @@ if not root:
 sys.path.insert(0, root)
 
 # COMMAND ----------
+
 from research_trends.config import ProjectConfig
 from research_trends.openalex import OpenAlexClient, acquire_panel, ingest_works, reuse_panel
 from research_trends.spark_pipeline import Pipeline

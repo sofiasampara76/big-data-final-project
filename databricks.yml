@@ -10,7 +10,7 @@ variables:
   warehouse_id:
     description: Existing SQL warehouse ID (reuse the Free Edition warehouse)
   secret_scope:
-    default: research-trends
+    default: research-trends-stetsiuk
   secret_key:
     default: openalex-api-key
 
@@ -86,6 +86,7 @@ resources:
               - pandas==2.3.3
               - scipy==1.18.1
               - PyYAML==6.0.4
+              - networkx==3.7
       tasks:
         - task_key: bootstrap
           environment_key: research
@@ -143,6 +144,13 @@ resources:
 targets:
   dev:
     default: true
+    variables:
+      warehouse_id: "3d8c7f41b04e5c53"
+    resources:
+      apps:
+        explorer:
+          name: research-landscape-synevir-ste
+
     workspace:
       host: https://dbc-ba2c09c8-8774.cloud.databricks.com
-      root_path: /Workspace/Users/${workspace.current_user.userName}/research-landscape
+      root_path: /Workspace/Shared/big-data-final-project
