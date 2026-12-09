@@ -134,3 +134,56 @@ not use information unavailable at their cutoff; present-day cumulative
 If a schema change affects a column's name, type, grain, key, or meaning, update
 this document and notify downstream owners in the same pull request. Additive
 nullable columns are compatible when consumers can ignore unknown columns.
+
+## Topic network tables
+
+These Gold tables come from the bounded metadata corpus (`silver_works`), so they
+describe links among collected works only. They are not the complete OpenAlex
+citation graph and their absolute weights reflect the corpus caps.
+
+### `gold_topic_pairs`
+
+One row per (`dataset_id`, `layer`, `source`, `target`, `year`).
+
+| Column | Type | Meaning |
+|---|---|---|
+| `layer` | string | `co_assignment` (both topics assigned to one work; unordered, `source < target`) or `citation` (primary topic of a citing work → primary topic of a cited work, both in the corpus; directed) |
+| `source`, `target` | string | OpenAlex topic IDs; links within one topic are excluded |
+| `year` | integer | Publication year of the linking (citing) work |
+| `works` | integer | Number of works (co-assignment) or distinct citing-cited work pairs (citation) |
+| `source_in_scope`, `target_in_scope` | boolean | Whether the topic belongs to the frozen panel; co-assignment partners can lie outside it |
+| `source_name`, `target_name` | string | Topic display names |
+
+### `gold_network_nodes`
+
+One row per (`dataset_id`, `layer`, `topic_id`) for every panel topic, using all years.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `degree`, `field_degree` | integer | Linked topics overall / within the panel |
+| `strength` | double | Total link weight (volume-dependent; descriptive only) |
+| `external_share` | double | Share of link weight to topics outside the panel; co-assignment only, null for citations |
+| `community` | integer | Consensus Louvain community among panel topics (30 seeds, pairs grouped together in at least half the runs; 1 = largest) |
+| `community_stability` | double | Mean share of the topic's community mates that stay with it when half of the linking works are dropped at random (20 samples); null for single-topic communities |
+| `community_ari` | double | Mean adjusted Rand index between those half-sample groupings and the published one (same value for every row of a layer) |
+| `participation` | double | 1 − Σ (weight to community / in-field weight)²; 0 = one community, higher = bridges communities; null without in-field links |
+| `betweenness` | double | Normalized weighted betweenness within the panel (distance = 1 / weight) |
+
+### `gold_network_history`
+
+One row per (`dataset_id`, `cutoff`, `layer`, `topic_id`) for topics eligible at that historical cutoff: the rows behind `gold_network_evaluation`. The explorer splits them into thirds to show the historical test without correlations.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `cutoff`, `layer`, `topic_id` | integer, string, string | Historical cutoff, network layer, topic |
+| `growth` | double | Publication growth at the cutoff (log ratio), as in `gold_indicators` |
+| `outcome` | double | Later change in log share, as in the indicator evaluation |
+| `participation`, `external_share`, `betweenness` | double | Network position from works published up to the cutoff (`external_share` null for citations) |
+
+### `gold_network_evaluation`
+
+One row per (`dataset_id`, `cutoff`, `layer`, `metric`). The network uses works
+published up to the cutoff; eligibility and the outcome match `gold_evaluation`
+at the default threshold. Columns: `topics`, `spearman_outcome`,
+`spearman_growth`, `partial_given_growth` (rank partial correlation with the
+outcome after accounting for publication growth), `linked_topics`, `status`.

@@ -16,6 +16,7 @@ htmlcov/
 /data/raw/*
 !/data/raw/.gitkeep
 /data/processed/*
+/data/local/
 !/data/processed/.gitkeep
 *.parquet
 

@@ -77,6 +77,66 @@ Results at the 2023 holdout cutoff:
 
 These comparisons are associations within one field/time range. Overlapping outcome windows are not independent experiments; averaging their correlations is descriptive, not a significance test. Methods should be assessed against the baselines and variation across cutoffs, rather than selecting a favorable single result.
 
+## Topic network: within communities or across boundaries?
+
+**Question.** Do rapidly developing topics emerge inside established research communities or across their boundaries, and does a topic's position in the network tell us anything about its later growth that growth itself does not?
+
+**Network.** Topics are linked when OpenAlex assigns them to the same work (co-assignment), or when a work of one topic cites a work of another (citation; both works in the metadata sample). The figures below come from the local random sample of 22,000 works (2,000 per year, seed 42; `scripts/build_local_dataset.py`). A second, independent sample of 5,500 works (500 per year, seed 7) is used as a robustness check. The cloud release recomputes everything on its own metadata corpus. That corpus is selected in publication-date order, so its network is less representative than a random sample.
+
+**Communities.**
+- **Method.** Louvain clustering on in-field co-assignment links. A single Louvain run depends on its random seed: on this sample, agreement between seeds fell to ARI 0.64. The published grouping is therefore a consensus of 30 runs. Two topics are grouped when at least half of the runs put them together.
+- **Names.** Communities are numbered by size and named after their hub, the member with the most links inside the community. The largest member is not used because it can sit on the community's edge: Metaheuristic Optimization, the largest topic of C1, is one example.
+- **Result.** Co-assignment gives 5 communities:
+  - C1 · Neural Networks and Applications, 40 topics (general machine learning, ethics, privacy, robotics);
+  - C2 · Advanced Neural Network Applications, 29 topics (deep learning for vision and medical imaging);
+  - C3 · Topic Modeling, 13 topics (language and speech);
+  - C4 · Image Enhancement Techniques, 11 topics (image processing and synthesis);
+  - C5 · Face recognition and analysis, 3 topics.
+- **Unlinked topics.** Five topics have no in-field links in the sample.
+
+**Stability.**
+- **Main sample.** Linking works were dropped at random 20 times, keeping half each time. Across these resamples, the co-assignment grouping is reproduced at mean ARI 0.81.
+  - The language and image-processing communities are nearly fixed.
+  - 14 border topics keep fewer than 70% of their community mates and are marked in the explorer.
+- **Smaller sample.** On the 5,500-work sample, agreement is lower (ARI 0.74, 25 border topics). The membership of C1 and C5 shifts noticeably.
+- **Citation layer.** Communities from citations are not reproducible (ARI 0.43; about 900 in-sample citations) and are not interpreted.
+
+**Attention moves between communities.** We compared each community's share of all papers in 2015–2017 with 2023–2025, using the complete yearly counts (membership fixed from the all-years network):
+
+| Community | Change in share (percentage points) |
+|---|---|
+| C3 · language and speech | +2.7 |
+| C1 · general ML, ethics and privacy | +2.5 |
+| C5 · face recognition | −1.3 |
+| C2 · deep learning for vision | −1.7 |
+| C4 · image processing | −2.3 |
+
+The direction of change for C2, C3 and C4 is the same on the second sample. The size of the C1 and C5 changes depends on their membership: +7.6 and −6.2 points on the second sample.
+
+**Bridges.**
+- **Measure.** *Participation* (0–1) is high when a topic's links spread over several communities.
+- **Strongest bridges.** Generative Adversarial Networks and Image Synthesis (0.71) splits its links between C4 (37%) and C2 (35%). Adversarial Robustness in Machine Learning (0.71) and Advanced Clustering Algorithms Research (0.68) follow.
+- **Top growers.** The 10 fastest-growing topics at the latest cutoff come from 4 of the 5 communities. They bridge about as much as other topics (median participation 0.39 vs 0.35; the explorer treats differences below 0.05 as negligible).
+- **Conclusion.** Growing attention appears both inside established communities and across their boundaries. Bridging is not what distinguishes fast-growing topics.
+
+**Historical test.**
+- **Setup.** At each cutoff from 2020 to 2023, the network is rebuilt from works published up to that year. Eligible topics are then split into thirds. The outcome is the typical later change in share of the field: the next two years compared with the two years up to the cutoff, which is the same outcome as the indicator evaluation.
+
+| Topics split by | Bottom third | Middle third | Top third |
+|---|---|---|---|
+| Publication growth | −26% | −13% | +14% |
+| Community bridging | −10% | −12% | −5% |
+| Betweenness | −11% | −8% | −9% |
+| Links outside the field | −11% | −9% | −9% |
+
+- **Thirds.** Growth produces a clear staircase: a 40-point gap between the top and bottom thirds. The network measures stay flat: gaps of 5 points or less.
+- **Correlations.** Mean Spearman correlations with the later share change are 0.10 (participation), 0.03 (betweenness) and 0.03 (links outside the field), against about 0.79 for publication growth.
+- **Partial correlations.** Given growth, they are −0.05, −0.01 and −0.00.
+- **Second sample.** The participation partial is −0.16 on average, but its yearly values change sign (0.06, −0.18, −0.32, −0.20).
+- **Rule for the explorer.** The explorer claims an effect only when it passes the threshold and has the same sign at every cutoff. It therefore reports "no consistent effect beyond growth" on both samples.
+
+**Conclusion.** In this field and period, network position is descriptive: it shows how the field is organised and which topics connect communities. It does not forecast which topics gain attention beyond what publication growth already tells. The citation layer is too sparse in a random sample to support conclusions. A complete citation network would need the topics of referenced works outside the sample, which means many more API requests.
+
 ## Sensitivity and quality
 
 The composite was repeated at volume thresholds 50, 100, and 200. The table averages each measure across the same four cutoffs; changing eligible populations also changes the interpretation of top-k overlap.
@@ -93,7 +153,7 @@ All **100,000** metadata records were processed; **0** were rejected, and **0** 
 
 This is a retrospective study under a current frozen taxonomy, not a reconstruction of historical OpenAlex snapshots. Present-day classifications, indexing coverage, corrections, publication types, current retraction restrictions, and source publication dates affect interpretation. Backdated records may appear in today's historical years. The bounded metadata corpus and its observed citation edges are incomplete and must not be interpreted as the full citation graph.
 
-The system separates overall field expansion from topic share, exposes mathematical redundancy between growth indicators, and provides a reproducible comparison against subsequent publication attention. Neither a high score nor favorable correlation demonstrates future scientific importance. Negative or unstable results remain valid findings.
+The system separates overall field expansion from topic share, exposes mathematical redundancy between growth indicators, and provides a reproducible comparison against subsequent publication attention. In short: measure topics against the field; recent growth is a useful early signal while volume and acceleration are not; topics form a small number of fairly stable research communities, attention is shifting from image processing and vision towards language and general machine learning, and network position is descriptive rather than predictive. Neither a high score nor favorable correlation demonstrates future scientific importance. Negative or unstable results remain valid findings.
 
 ## Provenance
 

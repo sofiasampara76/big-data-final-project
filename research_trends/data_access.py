@@ -7,7 +7,9 @@ import pandas as pd
 
 from research_trends.config import TABLE_PREFIX, identifier
 
-READABLE_TABLES = {"dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation"}
+READABLE_TABLES = {"dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation",
+                  "gold_topic_pairs", "gold_network_nodes", "gold_network_evaluation",
+                  "gold_network_history"}
 
 
 class WarehouseReader:

@@ -85,6 +85,13 @@ def indicators(panel: pd.DataFrame, config: ProjectConfig, cutoff: int,
     return result
 
 
+def share_outcome(panel: pd.DataFrame, cutoff: int, horizon: int) -> pd.Series:
+    """Log change in pooled field share: the next ``horizon`` years versus the last ``horizon`` observed."""
+    recent = panel[panel.year.between(cutoff - horizon + 1, cutoff)].groupby("topic_id")[["n", "field_n"]].sum()
+    future = panel[panel.year.between(cutoff + 1, cutoff + horizon)].groupby("topic_id")[["n", "field_n"]].sum()
+    return np.log((future.n + 1) / future.field_n) - np.log((recent.n + 1) / recent.field_n)
+
+
 def evaluate(panel: pd.DataFrame, config: ProjectConfig) -> pd.DataFrame:
     validate_panel(panel, config)
     rows = []
@@ -92,10 +99,7 @@ def evaluate(panel: pd.DataFrame, config: ProjectConfig) -> pd.DataFrame:
         for cutoff in config.evaluation_cutoffs:
             features = indicators(panel, config, cutoff, threshold)
             eligible = features[features.eligible].set_index("topic_id")
-            h = config.outcome_horizon
-            recent = panel[panel.year.between(cutoff - h + 1, cutoff)].groupby("topic_id")[["n", "field_n"]].sum()
-            future = panel[panel.year.between(cutoff + 1, cutoff + h)].groupby("topic_id")[["n", "field_n"]].sum()
-            target = np.log((future.n + 1) / future.field_n) - np.log((recent.n + 1) / recent.field_n)
+            target = share_outcome(panel, cutoff, config.outcome_horizon)
             eligible = eligible.join(target.rename("outcome"))
             for method in METHODS:
                 ordered = eligible.reset_index().sort_values([method, "topic_id"], ascending=[False, True])
