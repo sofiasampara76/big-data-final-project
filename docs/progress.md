@@ -1,68 +1,36 @@
 # Team progress
 
-This file is the shared project checklist. Update checkboxes and status notes
-through pull requests; use `Participant 1–4` until names and task ownership are
-confirmed by the team. No GitHub Issues or Projects are used for this tracker.
+Shared checklist updated for the Databricks integration on 2026-12-08. Keep status and code changes in pull requests. The foundation fixture, license, and local collector remain preserved. Actual member ownership still needs team confirmation.
 
-## Stage 0 — Foundation
+## Implemented and verified
 
-- [x] Repository structure, ignore rules, dependencies, license, and branch
-  conventions added. *(Participant 1; repository admin still needs to enable
-  `main` protection and add collaborators.)*
-- [x] Shared data contract documented in `docs/data_contract.md`. *(Participant 1)*
-- [x] README scaffold, data sources, and AI disclosure added. *(Participant 1)*
-- [x] OpenAlex API access and paging limits checked; extraction decision
-  documented in `docs/openalex.md`. *(Participant 1)*
-- [x] 5,000-record development sample added under `data/sample/` for team use.
-  *(Participant 1)*
-- [ ] Confirm team members, final subfield/topic scope, and ownership.
+- [x] Repository foundation, tracked development fixture, canonical configuration, and AI disclosure.
+- [x] Databricks bundle with seven-stage on-demand job and hosted explorer.
+- [x] Cloud raw storage, durable checkpoints, and complete aggregate panel with lineage.
+- [x] Separate bounded 100,000-record metadata acquisition in Databricks.
+- [x] Original local collector checkpoint repair and interruption/recovery tests.
+- [x] Spark normalization, deterministic deduplication, quality flags, and Delta tables.
+- [x] Team compatibility views and explicit population versus bounded-entity counting rules.
+- [x] Growth indicators, composite, volume baseline, historical evaluation, and threshold sensitivity.
+- [x] Streamlit comparisons, ranking explanations, evaluation, examples, and exports.
+- [x] Successful seven-stage cloud run and published dataset; see [evidence](cloud_run.md).
+- [x] Authorized live explorer verified against the real published dataset.
+- [x] Locked dependencies, lint, a CI configuration template, local regression tests, and Spark SQL tests.
+- [x] Executive summary, architecture, measured analysis report, product guide, and presentation/demo outline.
 
-## Stage 1 — Data collection
+## Team review and submission
 
-- [x] Build restartable, logged OpenAlex ingestion with cursor paging and
-  Parquet batches. *(Participant 1)*
-- [x] Record corpus size, retrieval date, and collection limitations.
-  *(Participant 1)*
-- [ ] Prototype cleaning on the shared sample. *(Participant 2)*
-- [ ] Prototype metrics on the shared sample. *(Participant 3)*
-- [ ] Build Streamlit shell with placeholder data. *(Participant 4)*
+- [ ] Review the integration PR and counting-contract changes, then merge through the team's normal review process.
+- [ ] Confirm other teammates' workspace/app access and first-use authorization.
+- [ ] Have another participant verify setup from the README on a fresh machine.
+- [ ] Enable the included GitHub Actions template using a maintainer account with workflow permissions.
+- [ ] Confirm names, contributions, final scope, and repository protection settings.
+- [ ] Prepare slides from the measured findings and rehearse the 15-minute presentation plus Q&A.
+- [ ] Review documents against course formatting/page requirements and submit final deliverables.
 
-## Stage 2 — Processing and aggregation
+## Optional extensions
 
-- [ ] Normalize IDs/dates/topics; handle missing values, duplicates, and
-  out-of-scope records. *(Participant 2)*
-- [ ] Build `works`, `work_topics`, `citations`, and `topic_year` Parquet
-  outputs and a data-quality report. *(Participant 2)*
-- [ ] Add end-to-end `make all` orchestration and schema tests.
-  *(Participant 1)*
+- [ ] Citation/topic network visualization and network metrics.
+- [ ] Growth-classification model beyond the implemented interpretable comparisons.
 
-## Stage 3 — Analysis
-
-- [ ] Analyze absolute/relative topic growth, field share, and stability.
-  *(Participant 2)*
-- [ ] Implement growth indicators, rank comparisons, and leakage-safe
-  historical backtesting. *(Participant 3)*
-- [ ] Evaluate an optional growth-classification model. *(Participant 3)*
-- [ ] Create an aggregated topic graph, network metrics, and visualizations.
-  *(Participant 4; stretch goal)*
-
-## Stage 4 — Data product
-
-- [ ] Build topic selection, trends, comparisons, and indicator rankings in
-  Streamlit using processed data only. *(Participant 4)*
-- [ ] Integrate score explanations and related-topic network when ready.
-  *(Participants 3–4)*
-
-## Stage 5 — Documentation and presentation
-
-- [ ] Write executive summary, architecture, analysis report, and product
-  guide. *(Participants 1–4; by section ownership)*
-- [ ] Prepare 15-minute presentation and rehearse end-to-end demo.
-  *(All participants)*
-
-## Stage 6 — Final checks
-
-- [ ] Verify a clean setup from README on a fresh machine.
-  *(A participant other than the ingestion author)*
-- [ ] Remove secrets and temporary files, pin dependencies, and prepare a
-  backup demo. *(All participants)*
+These extensions are not implemented features and are not required to run the core pipeline.

@@ -1,0 +1,171 @@
+"""Generate research reports/figures from a published cloud dataset, not fixtures."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import pandas as pd  # noqa: E402
+from databricks.sdk import WorkspaceClient  # noqa: E402
+from matplotlib.ticker import PercentFormatter  # noqa: E402
+
+from research_trends.data_access import WarehouseReader  # noqa: E402
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", default="research-trends")
+    parser.add_argument("--warehouse-id", default="3d8c7f41b04e5c53")
+    parser.add_argument("--catalog", default="workspace")
+    parser.add_argument("--schema", default="default")
+    parser.add_argument("--output", default="docs")
+    args = parser.parse_args()
+    reader = WarehouseReader(args.warehouse_id, args.catalog, args.schema, WorkspaceClient(profile=args.profile))
+    manifest = reader.release()
+    if manifest.get("synthetic"):
+        raise ValueError("A synthetic dataset cannot be used to produce the research report")
+    dataset, fingerprint = manifest["dataset_id"], manifest["fingerprint"]
+    panel = reader.read("gold_topic_year", dataset)
+    signals = reader.read("gold_indicators", dataset)
+    evaluation = reader.read("gold_evaluation", dataset)
+    output = Path(args.output)
+    figures = output / "figures"
+    figures.mkdir(parents=True, exist_ok=True)
+    yearly = panel.groupby("year").n.sum().sort_index()
+    change = (yearly.iloc[-1] / yearly.iloc[0] - 1) * 100
+    latest = signals[(signals.cutoff == signals.cutoff.max()) & signals.eligible]
+    latest = latest.sort_values(["relative_growth", "topic_id"], ascending=[False, True])
+    core = evaluation[evaluation.threshold == 100]
+    summary = core.groupby("method")[["spearman", "top_k_overlap"]].mean().sort_values("spearman", ascending=False)
+    holdout = core[core.holdout].sort_values("spearman", ascending=False)
+    sensitivity = evaluation[evaluation.method == "composite"].groupby("threshold")[["eligible_topics", "spearman", "top_k_overlap"]].mean()
+    quality = manifest["validation"]["quality"]
+    styles = {"growth": ("#167b78", "-"), "relative_growth": ("#d49539", "--"),
+              "acceleration": ("#526bb2", "-"), "composite": ("#b46578", "-"), "volume": ("#6b8e50", ":")}
+    plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False})
+    fig, ax = plt.subplots(figsize=(9, 4.2), constrained_layout=True)
+    ax.plot(yearly.index.astype(int), yearly.values, color="#167b78", marker="o", linewidth=2)
+    ax.set(xlabel="Publication year", ylabel="Qualifying publications", title="Publication activity in the selected AI and computer-vision scope")
+    ax.grid(axis="y", alpha=.2)
+    for ext in ("svg", "png"):
+        fig.savefig(figures / f"population_trend.{ext}", dpi=180)
+    plt.close(fig)
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.3), constrained_layout=True)
+    for method, group in core.groupby("method"):
+        color, line = styles[method]
+        label = method.replace("_", " ").capitalize()
+        group = group.sort_values("cutoff")
+        axes[0].plot(group.cutoff, group.spearman, marker="o", color=color, linestyle=line, label=label)
+        axes[1].plot(group.cutoff, group.top_k_overlap, marker="o", color=color, linestyle=line, label=label)
+    axes[0].set(ylabel="Spearman rank correlation", ylim=(-1, 1), title="Association with subsequent share growth")
+    axes[0].axhline(0, color="#777777", linewidth=.7)
+    axes[1].set(ylabel="Top-k overlap", ylim=(0, 1), title="Agreement with the highest subsequent-growth topics")
+    axes[1].yaxis.set_major_formatter(PercentFormatter(1))
+    for ax in axes:
+        ax.set_xlabel("Historical cutoff year")
+        ax.set_xticks(sorted(core.cutoff.unique()))
+        ax.grid(axis="y", alpha=.2)
+    axes[1].legend(fontsize=8)
+    for ext in ("svg", "png"):
+        fig.savefig(figures / f"historical_evaluation.{ext}", dpi=180)
+    plt.close(fig)
+    for svg in figures.glob("*.svg"):
+        svg.write_text("\n".join(line.rstrip() for line in svg.read_text().splitlines()) + "\n")
+    top = latest[["topic_name", "recent_count", "growth", "relative_growth", "acceleration", "composite"]].head(10)
+    population = pd.DataFrame({"Year": yearly.index.astype(int), "Publications": yearly.values})
+    same_order = latest.sort_values(["growth", "topic_id"], ascending=[False, True]).topic_id.tolist() == latest.topic_id.tolist()
+    report = f"""# Analysis report: research activity and indicators
+
+## Question and data
+
+Which interpretable indicators distinguish topic-specific growth from expansion in the surrounding field, and how do they relate to subsequent publication-share growth?
+
+The frozen complete annual panel contains **{panel.topic_id.nunique():,} topics**, **{len(panel):,} topic-year observations**, and **{int(panel.n.sum()):,} represented publications** in AI and computer vision, 2015–2025. Eligible types are articles, reviews, preprints, and conference papers, with currently retracted records excluded. Every publication contributes to one primary topic. The taxonomy and source filters are frozen for dataset `{dataset}`. Population source completion: `{manifest['source_completed_at']}` (UTC).
+
+A separate **{quality['retained']:,}-record bounded metadata corpus** supports cleaning, publication examples, and reference exploration. Its records are selected in publication-date order under annual caps. It is not representative; its year-balanced totals never enter trend statistics, ranking eligibility, or evaluation outcomes.
+
+## Publication activity
+
+Qualifying annual publication counts change from **{int(yearly.iloc[0]):,}** in {int(yearly.index[0])} to **{int(yearly.iloc[-1]):,}** in {int(yearly.index[-1])}, a **{change:.1f}%** increase. A topic can therefore increase in absolute volume while losing share. The explorer shows both measures against the same frozen population.
+
+![Complete population publication counts](figures/population_trend.svg)
+
+{population.to_markdown(index=False)}
+
+## Indicator definitions and latest comparison
+
+For a cutoff year, publication growth is the log ratio of the most recent three-year total to the previous three-year total, adding one to each topic total. Relative growth subtracts the log growth of the complete surrounding field. Acceleration is the change between the slopes of annual log(1 + count) in those windows. Topics need six observed years and at least 100 recent publications. The composite averages three eligible-topic percentile ranks with equal weights; it is not a probability.
+
+The following table gives the latest eligible topics ordered by relative growth. Values describe publication attention within this scope; they do not establish scientific quality, novelty, or eventual importance.
+
+{top.to_markdown(index=False, floatfmt='.3f')}
+
+**A structural limitation:** absolute and relative log growth differ by the same field-growth constant for all topics at one cutoff. Their rankings are therefore identical under this shared denominator (verified in the latest output: `{same_order}`). Relative growth changes the zero-growth interpretation, not the ordering. It follows that the equal-weight composite effectively weights this growth ordering twice; agreement between these two components is not independent evidence. The composite is retained as the predefined descriptive comparison, with this limitation explicit.
+
+## Retrospective evaluation
+
+Cutoffs are 2020, 2021, 2022, and 2023. Features use only publication years through the cutoff. Outcomes compare pooled share in the next two years with the final two observed years using the same one-publication smoothing. Current citation totals do not enter either features or eligibility. Methods are compared with current publication volume and publication growth alone. The 2023 cutoff is held out from methodological changes.
+
+![Retrospective indicator evaluation](figures/historical_evaluation.svg)
+
+Descriptive mean results across the four cutoffs, at the predefined threshold of 100 recent publications:
+
+{summary.to_markdown(floatfmt='.3f')}
+
+Results at the 2023 holdout cutoff:
+
+{holdout[['method','eligible_topics','k','spearman','top_k_overlap','random_expected_overlap']].to_markdown(index=False, floatfmt='.3f')}
+
+These comparisons are associations within one field/time range. Overlapping outcome windows are not independent experiments; averaging their correlations is descriptive, not a significance test. Methods should be assessed against the baselines and variation across cutoffs, rather than selecting a favorable single result.
+
+## Sensitivity and quality
+
+The composite was repeated at volume thresholds 50, 100, and 200. The table averages each measure across the same four cutoffs; changing eligible populations also changes the interpretation of top-k overlap.
+
+{sensitivity.to_markdown(floatfmt='.3f')}
+
+All **{quality['read']:,}** metadata records were processed; **{quality['rejected']:,}** were rejected, and **{quality['duplicates_removed']:,}** duplicate work IDs were removed. **{quality['missing_doi']:,}** records lack a DOI and **{quality['missing_title']:,}** lack a title. Missing DOIs/titles are flagged rather than causing otherwise valid works to disappear. Population author/institution totals remain unavailable; known entity counts from the bounded corpus are exposed separately.
+
+## Limits and conclusions
+
+This is a retrospective study under a current frozen taxonomy, not a reconstruction of historical OpenAlex snapshots. Present-day classifications, indexing coverage, corrections, publication types, current retraction restrictions, and source publication dates affect interpretation. Backdated records may appear in today's historical years. The bounded metadata corpus and its observed citation edges are incomplete and must not be interpreted as the full citation graph.
+
+The system separates overall field expansion from topic share, exposes mathematical redundancy between growth indicators, and provides a reproducible comparison against subsequent publication attention. Neither a high score nor favorable correlation demonstrates future scientific importance. Negative or unstable results remain valid findings.
+
+## Provenance
+
+- Dataset: `{dataset}`.
+- Analytical fingerprint: `{fingerprint}`.
+- Code fingerprint at analysis: `{manifest.get('code_fingerprint','not recorded')}`.
+- Validation: all required checks passed before publication.
+- Source: [OpenAlex](https://openalex.org/), CC0; [topic definitions](https://help.openalex.org/data/topics/), [work attributes](https://help.openalex.org/data/works/attributes/).
+- Runtime/architecture and extraction limitations are documented in this repository. Source data remains in the shared Databricks workspace.
+"""
+    (output / "analysis_report.md").write_text(report, encoding="utf-8")
+    cloud = f"""# Verified cloud run
+
+- Dataset: `{dataset}`.
+- Population panel: {panel.topic_id.nunique():,} topics, {len(panel):,} topic-year rows, {int(panel.n.sum()):,} represented works.
+- Metadata corpus: {quality['retained']:,} valid records; bounded, not a population census.
+- Validation: `{json.dumps(manifest['validation']['checks'], sort_keys=True)}`.
+- Analytical fingerprint: `{fingerprint}`.
+- Raw volume: `/Volumes/{args.catalog}/{args.schema}/research_trends_raw/{dataset}`.
+- Pipeline: [successful end-to-end run](https://dbc-ba2c09c8-8774.cloud.databricks.com/jobs/1020130096899388/runs/853594980848336?o=7474643786169745).
+- Explorer: [Research Landscape Explorer](https://research-landscape-synevir-7474643786169745.aws.databricksapps.com).
+
+The completed run includes acquisition, normalization, analysis, validation, publication, and the team's compatibility views. The panel lineage is preserved in cloud manifests. Regenerate this report with `uv run python scripts/export_analysis_report.py --profile research-trends` after a successful published run.
+"""
+    (output / "cloud_run.md").write_text(cloud, encoding="utf-8")
+    print(json.dumps({"dataset": dataset, "report": str(output / 'analysis_report.md'), "topics": len(panel.topic_id.unique()),
+                      "metadata_records": quality['retained'], "best_holdout_method": str(holdout.iloc[0]['method'])}))
+
+
+if __name__ == "__main__":
+    # Authentication is resolved from the user's Databricks profile. No tokens are printed.
+    os.environ.setdefault("MPLBACKEND", "Agg")
+    main()

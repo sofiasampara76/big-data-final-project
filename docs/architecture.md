@@ -1,0 +1,65 @@
+# System architecture
+
+## Boundaries and data flow
+
+Databricks provides shared execution and storage. Git contains code, configuration, tests, documentation, and the original development fixture. Production batches, checkpoints, manifests, and Delta tables stay in the workspace. Developers need a code checkout and authenticated tools; permanent local data copies are optional.
+
+```mermaid
+flowchart LR
+    OA[OpenAlex API] --> P[Complete topic-year panel]
+    OA --> W[Bounded work metadata]
+    P --> V[Unity Catalog Volume: batches and manifests]
+    W --> V
+    V --> S[Spark normalization]
+    S --> D[Delta Silver works]
+    V --> A[Indicators and historical evaluation]
+    A --> G[Delta Gold results]
+    D --> Q[Validation and reconciliation]
+    G --> Q
+    Q --> R[Published release manifest]
+    R --> U[Streamlit explorer]
+    G --> U
+    D --> U
+```
+
+The canonical population definition is `config/config.yaml`: years 2015–2025, primary-topic subfields 1702 and 1707, four publication types, and current retraction exclusion. Each qualifying publication contributes to one primary topic. Frozen membership defines a complete topic-by-year grid, including genuine zeros. Eight case-study topics provide illustrations; analysis includes all 101 frozen topics.
+
+The complete panel uses OpenAlex aggregate counts and supplies all growth denominators, rankings, and outcomes. The bounded metadata path collects 100,000 records under annual caps, in publication-date order. It supplies examples and known entities. Its completion marker means the configured extraction completed; it does not mean the publication population was exhausted. Manifests separately expose `collection_mode`, `population_complete`, and the selection rule.
+
+## Acquisition and recovery
+
+`research_trends/openalex.py` handles authentication, retryable failures, rate limits, and a request budget. The API key uses an authorization header. Notebooks retrieve it from the `research-trends/openalex-api-key` secret. The explorer does not receive this secret.
+
+Metadata pages accumulate into compressed JSONL batches in `/Volumes/workspace/default/research_trends_raw/<dataset_id>`. Batches are immutable and checksummed. The checkpoint advances after the corresponding data is saved. Restart verifies scope and committed data before continuing. Interrupted writes, changed scope, explicit smoke samples, and incomplete annual responses cannot silently become publishable releases.
+
+The aggregate panel freezes taxonomy, filters, count rows, and completion time. Reusing `synevir-20261207` avoids reacquiring a verified snapshot. Reuse checks years, subfields, publication types, and retraction rules, then records lineage under the new dataset. A different population definition requires new acquisition. Failed aggregate requests never become zeros.
+
+The preserved local collector in `src/ingestion` provides an optional Parquet fallback. Its repaired protocol saves the entire pending buffer before recording cursor/count progress. After interruption between a durable batch and its checkpoint, restart recovers durable IDs and replays the older cursor safely. The original tracked fixture remains development data, not analytical evidence.
+
+## Processing and contracts
+
+`notebooks/pipeline.py` is the parameterized entry point. The on-demand job executes bootstrap, ingest_panel, ingest_works, normalize, analyze, validate, and publish. It permits one active run and bounded acquisition retries. `databricks.yml` records the job, app, serverless environment, and workspace resources.
+
+Spark SQL expressions normalize work IDs, years, titles, DOIs, topic assignments, authorships, institutions, and references. Deterministic deduplication favors the latest source update. Missing optional fields create quality flags. Rejections and duplicates are measured. Primary-topic inference from the first topic is flagged when needed for older fixtures. Normalization needs no Python UDF or RDD transformation.
+
+Silver holds bounded metadata. Gold holds the complete panel, topic dimension, indicators, evaluation, reconciliation, and bounded entity aggregates. Small panel calculations use deterministic pandas/SciPy functions after Spark processes metadata. Each dataset is isolated by `dataset_id`; writes replace only its unpublished partition. Published dataset IDs are immutable.
+
+Tables and views use the `research_trends_` prefix in existing writable `workspace.default`. This avoids unrelated objects and catalog-level schema creation. Compatibility views expose the team's `works`, `work_topics`, `citations`, `topic_year`, `topic_scores`, and `metadata_topic_year` interfaces. [The data contract](data_contract.md) defines physical names and counting rules. Complete-population author/institution counts are unknown and remain NULL; bounded known counts have a separate interface.
+
+Indicators compare recent and previous three-year windows, require six observed years and 100 recent publications, and break ties by topic ID. The composite averages three percentile ranks. Historical cutoffs 2020–2023 use only years through each cutoff for features and eligibility; the following two years supply outcomes. Current citations cannot enter historical features. Sensitivity thresholds are 50, 100, and 200. [The analysis report](analysis_report.md) explains formula redundancy, baselines, results, and limitations.
+
+## Publication and application access
+
+Validation requires completed configured acquisition, valid unique work IDs, a complete panel, and reconciled counts. For bounded metadata, coverage must not exceed full-population counts; equality is not required. A source-drift override requires a recorded note. Smoke runs cannot publish.
+
+Publication verifies prerequisites, prepares compatibility views and app permissions, then appends a release manifest. That manifest includes identity, source completion, quality checks, configuration/code provenance, and an analytical fingerprint of sorted result values. The explorer reads the latest release and pins subsequent queries/caches to its dataset and fingerprint. An incomplete newer dataset cannot mix with the displayed release.
+
+The app uses its Databricks service principal and existing SQL warehouse, with SELECT on required project tables and CAN_USE on the warehouse. SQL identifiers are validated, values are parameterized, and publication examples are limited to 25 per topic. Statistics use Gold; examples use Silver. Databricks controls user access. First-use browser authorization is separate from OpenAlex-key storage.
+
+The committed `pyproject.toml`/`uv.lock` selects Python 3.12. The local `requirements.txt` export is excluded from cloud synchronization because its presence makes Apps prefer the older pip environment. Synthetic preview requires explicit `RESEARCH_DEMO=1` and displays a warning. Failed production reads never substitute synthetic data.
+
+## Verification and operational limits
+
+Tests cover crash recovery, scope mismatch, quota/retry handling, panel integrity, temporal isolation, determinism, contracts, and application states. Separate Spark SQL tests check normalization; the successful seven-stage cloud run verifies the platform path. [The cloud report](cloud_run.md) links the evidence. Locked dependencies repeat the code checks. A GitHub Actions template is included; enabling it requires a maintainer with workflow permissions.
+
+Exact source reproduction requires retaining frozen cloud batches and manifests because OpenAlex changes over time. Current taxonomy, coverage, retractions, and historical corrections constrain interpretation. New snapshots use new dataset IDs and can be reviewed before publication. App/docs changes deploy without rerunning or overwriting published data. Optional network views and predictive models are outside the implemented core.

@@ -1,5 +1,11 @@
 # OpenAlex ingestion report
 
+> Historical report for the teammate's December 7 local extraction. These
+> generated Parquet files are not tracked in Git. The integrated Databricks
+> workflow creates a separately identified cloud extract; see `cloud_run.md`
+> for its verified results when available. Do not combine their counts as if
+> both reports described the same snapshot.
+
 - Retrieval date: 2026-12-07
 - Scope: publication years 2015–2025
 - OpenAlex subfields: S1702, S1707

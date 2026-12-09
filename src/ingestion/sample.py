@@ -38,6 +38,10 @@ def get_json(
     max_retries: int,
     backoff_seconds: float,
 ) -> dict[str, Any]:
+    params = dict(params)
+    api_key = params.pop("api_key", None)
+    if api_key:
+        session.headers.update({"Authorization": f"Bearer {api_key}"})
     for attempt in range(max_retries + 1):
         try:
             response = session.get(API_URL, params=params, timeout=timeout)

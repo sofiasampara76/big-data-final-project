@@ -1,104 +1,109 @@
 # Scientific Research Landscape Explorer
 
-Team Synevir's Track 1 project explores how scientific research topics evolve.
-Using publication metadata from OpenAlex, we compare topic growth, relative
-prominence, and citation relationships, then present the results in an
-interactive research landscape explorer.
+Team Synevir's Track 1 project studies research attention in Artificial Intelligence and Computer Vision, 2015–2025. It combines a complete annual topic-count panel with a separate bounded publication-metadata corpus, then compares interpretable growth indicators in a Databricks-hosted Streamlit explorer.
 
-The project covers selected Computer Science and machine-learning topics from
-2015–2025. Topic selection is configured in `config/config.yaml`; the sample
-dataset is intended for development and is not a representative research
-sample.
+## Two datasets, two purposes
 
-## Quick start
+| Dataset | Purpose | Counting rule |
+|---|---|---|
+| Complete annual panel | Publication trends, field shares, rankings, retrospective evaluation | All qualifying works in the selected subfields, one primary topic per work |
+| Bounded metadata corpus | Cleaning, publication examples, authors/institutions, citation-edge exploration | Up to 100,000 works, allocated across years; not a representative population sample |
 
-Requirements: Python 3.10+ and Git.
+**Never estimate annual growth from the bounded corpus's capped yearly totals.** The annual panel is acquired independently through OpenAlex aggregates. The tracked 5,000-work sample is an explicitly nonrepresentative development fixture.
+
+The canonical settings are in [`config/config.yaml`](config/config.yaml). Core scope: subfields `1702` and `1707`; years 2015–2025; articles, reviews, preprints, and conference papers; currently retracted records excluded. The frozen taxonomy determines panel membership. Eight configured case-study topics support illustrations; the statistical comparison includes every topic in the two subfields.
+
+## Databricks deployment
+
+The normal pipeline stores datasets, checkpoints, logs, and results in Databricks. No permanent local data storage is required.
+
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), and access to the shared workspace.
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
+uv sync --locked --group dev
+databricks auth login --host https://dbc-ba2c09c8-8774.cloud.databricks.com --profile research-trends
+databricks bundle validate --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
+databricks bundle deploy --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
+databricks bundle run research_pipeline --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
+databricks bundle run explorer --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
+```
+
+The job runs `bootstrap → ingest_panel → ingest_works → normalize → analyze → validate → publish`. It reuses the verified `synevir-20261207` panel when its population definition matches. For a different workspace or a new population snapshot, override `panel_source_dataset` with an empty value. Every new run gets a new dataset ID by default. Use the same ID only to resume an unpublished run:
+
+```powershell
+databricks bundle run research_pipeline --profile research-trends --var warehouse_id=3d8c7f41b04e5c53 --params dataset_id=your-unpublished-dataset
+```
+
+Create the `research-trends` secret scope and save a verified OpenAlex key as `openalex-api-key`. The pipeline retrieves it through `dbutils.secrets`; the explorer never needs this key. Never put keys in source files, notebooks, job parameters, PRs, or logs. On the configured development computer, `scripts/configure_secret.py` provides an interactive masked prompt. Elsewhere use Databricks secret-management tools.
+
+### Cloud objects
+
+- Catalog/schema: `workspace.default` (this account cannot create new schemas).
+- Raw volume: `/Volumes/workspace/default/research_trends_raw`.
+- Managed tables and compatibility views: `workspace.default.research_trends_*`.
+- Job: **Research Landscape - ingest, analyze, validate, publish**.
+- App: **research-landscape-synevir**, using the existing SQL warehouse.
+
+The prefix isolates this project from other work in the shared schema. [`docs/data_contract.md`](docs/data_contract.md) lists public interfaces. App reads are pinned to a published dataset ID; failed or partial runs do not replace the displayed dataset. Published datasets are immutable.
+
+The app uses the committed `pyproject.toml`/`uv.lock` with Python 3.12. The bundle excludes the local `requirements.txt` export so Databricks Apps does not choose its older pip-based environment. Update dependencies through `uv`, regenerate the lock/export, and redeploy.
+
+## Analysis
+
+The latest three publication years are compared with the preceding three years. Indicators measure log publication growth, growth relative to the field, and acceleration in annual log counts. Rankings require complete history and at least 100 recent publications. The composite averages the three percentile ranks with equal weights.
+
+Historical cutoffs 2020–2023 use a two-year outcome horizon, Spearman correlation, and top-ten overlap. Volume and publication growth alone serve as baselines. Sensitivity thresholds are 50, 100, and 200 recent publications. Current citation totals never enter historical features.
+
+These are **retrospective experiments under a frozen current taxonomy**, not historical database reconstructions or forecasts of scientific importance.
+
+## Tests and development preview
+
+```powershell
+uv run ruff check .
+uv run pytest -m "not spark"
+# Optional SQL-expression tests require Java 17+.
+uv sync --group dev --group spark-test
+uv run pytest -m spark
+# Explicit synthetic preview: not OpenAlex findings.
+$env:RESEARCH_DEMO = '1'
+uv run streamlit run app.py
+```
+
+Tests cover temporal isolation, panel integrity, bounded-corpus labeling, quota/retry handling, checkpoint interruption/recovery, Spark normalization, and UI states. `config/ci-checks.example.yaml` provides the non-Spark GitHub Actions configuration. A maintainer with workflow permissions can enable it by copying it to `.github/workflows/checks.yml`; the current CLI authorization cannot publish workflow files.
+
+The original local collector remains an optional fallback:
+
+```powershell
 Copy-Item .env.example .env
+# Configure a real OPENALEX_MAILTO and OPENALEX_API_KEY locally.
+uv run python -m src.ingestion --limit 100000
 ```
 
-Set `OPENALEX_MAILTO` in `.env` to a real contact email for the project. An
-OpenAlex API key is optional for the included 5,000-work sample; cursor paging
-past the first API page requires an active key. If needed, put it in
-`OPENALEX_API_KEY` in `.env`. Never commit `.env` or share an API key.
+Its checkpoint advances only after all buffered records have been saved. Old unversioned checkpoints require a separate fresh output directory; different scopes cannot silently share a checkpoint. For the normal cloud workflow use the bundled job. If external ingestion is necessary, `research-trends external-ingest --volume-root ... --dataset-id ...` uploads batches directly into the cloud volume.
 
-Create a local sample from OpenAlex (this downloads up to 5,000 records):
-
-```powershell
-python -m src.ingestion.sample --limit 5000
-```
-
-The sample is saved to `data/sample/openalex_works_sample.jsonl.gz`. It is also
-included in the repository so teammates can start without making API requests.
-
-The pipeline and Streamlit application are being built. Their planned commands
-are:
-
-```powershell
-make process
-make analyze
-make app
-```
-
-On Windows without `make`, invoke the corresponding Python module or
-`streamlit run src/app/main.py` directly. Commands become runnable as their
-modules are implemented.
-
-## Data and API
-
-- **Primary source:** [OpenAlex](https://openalex.org/), an open scholarly
-  catalog connecting works, authors, institutions, topics, and references.
-- **API documentation:** [Authentication and limits](https://help.openalex.org/api/authentication/)
-  and [paging](https://help.openalex.org/api/paging/).
-- **Bulk source:** [OpenAlex snapshot](https://help.openalex.org/access/snapshot/).
-- **Data contract:** [`docs/data_contract.md`](docs/data_contract.md).
-- **Access test and extraction decision:** [`docs/openalex.md`](docs/openalex.md).
-
-The tracked sample is a raw, compressed JSONL export for eight selected
-OpenAlex topics in Computer Science: Artificial Intelligence (`S1702`) and
-Computer Vision and Pattern Recognition (`S1707`). It is split evenly across
-2015–2025 by publication year for pipeline development. The sample is a
-deterministic API slice and must not be used to estimate topic trends or
-population statistics. OpenAlex records and classifications can change over
-time; the retrieval date and limitations are documented with the sample.
-
-## Repository layout
+## Project layout
 
 ```text
-config/                 Project and OpenAlex settings
-data/
-  sample/               Small, tracked development sample
-  raw/                  Generated raw extracts (git-ignored)
-  processed/            Generated analysis tables (git-ignored)
-docs/                   Data contract, API notes, progress tracker
-notebooks/              Exploratory notebooks
-src/
-  ingestion/             OpenAlex access and sample extraction
-  processing/            Cleaning and aggregation
-  analysis/              Trend indicators and evaluation
-  networks/              Topic graph analysis
-  app/                   Streamlit application
-tests/                  Automated tests
+config/config.yaml      Canonical scope, ingestion, and analytical settings
+research_trends/        Cloud ingestion, Spark pipeline, analysis, contracts, data access
+src/ingestion/          Preserved local collector and development-sample generator
+src/processing/         Shared processing imports
+src/analysis/           Shared analytical imports
+src/app/main.py         Compatibility entry point for the explorer
+notebooks/pipeline.py   Thin parameterized Databricks job notebook
+databricks.yml          Job and app deployment bundle
+app.py                  Three-view explorer
+tests/                  Regression and integration tests
+docs/                   Data contract, architecture, reports, product guide, progress
+data/sample/            Tracked 5,000-record development fixture
 ```
 
-See [`docs/progress.md`](docs/progress.md) for the team checklist. The team
-works on `feature/<name>-<task>` branches and merges via pull requests; see
-[`CONTRIBUTING.md`](CONTRIBUTING.md).
+Start with the [executive summary](docs/executive_summary.md), [architecture](docs/architecture.md), [analysis report](docs/analysis_report.md), [product guide](docs/product_guide.md), and [verified cloud run](docs/cloud_run.md). [Presentation notes](docs/presentation_notes.md) provide a timed demo outline.
 
-## AI disclosure
+See [`docs/integration.md`](docs/integration.md) for integration decisions and [`CONTRIBUTING.md`](CONTRIBUTING.md) for branch/PR conventions. The teammate's original ingestion report is retained as historical provenance for a different local extract.
 
-An AI assistant (Copilot SDK in VS Code) was used to scaffold repository
-configuration and documentation, draft the data contract, and help implement
-and validate the OpenAlex sample extraction. Team members are responsible for
-reviewing all generated code and analysis, verifying results, and citing
-external data and libraries. Update this disclosure if AI tools are used for
-additional work.
+## AI disclosure and sources
 
-## License
+Copilot SDK in VS Code helped scaffold the initial repository, documentation, data contract, and sample extraction. Additional AI coding assistance supported Databricks integration, checkpoint recovery repairs and tests, indicators and evaluation, and the explorer and documentation. Team members must review generated work, validate conclusions, and understand the methods presented.
 
-This project is released under the [MIT License](LICENSE). OpenAlex data is
-provided under the terms described by [OpenAlex](https://openalex.org/).
+Data: [OpenAlex](https://openalex.org/), CC0. References: [API authentication](https://help.openalex.org/api/authentication/), [pagination](https://help.openalex.org/api/paging/), [topics](https://help.openalex.org/data/topics/), [Databricks storage](https://docs.databricks.com/aws/en/files/files-recommendations). Code retains the [MIT License](LICENSE).

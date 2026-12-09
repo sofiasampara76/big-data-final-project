@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +46,7 @@ WORKS_SCHEMA = pa.schema(
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def load_settings() -> dict[str, Any]:
@@ -206,6 +207,7 @@ class IngestionRun:
             for work_id, year in zip(
                 table.column("work_id").to_pylist(),
                 table.column("year").to_pylist(),
+                strict=True,
             ):
                 if work_id not in work_ids:
                     work_ids.add(work_id)
@@ -219,184 +221,123 @@ class IngestionRun:
         batch_number: int,
     ) -> tuple[Path, int]:
         path = self.raw_dir / f"works_{batch_number:06d}.parquet"
+        if path.exists():
+            raise FileExistsError(f"Refusing to overwrite committed batch {path.name}")
         table = pa.Table.from_pylist(records, schema=WORKS_SCHEMA)
-        pq.write_table(table, path, compression="snappy")
+        temporary = path.with_suffix(".parquet.tmp")
+        pq.write_table(table, temporary, compression="snappy")
+        temporary.replace(path)
         return path, table.num_rows
 
     def run(self) -> dict[str, Any]:
-        checkpoint = self.load_checkpoint()
-        batch_number = int(checkpoint["batch_number"])
-        total_records = int(checkpoint["total_records"])
-        seen_ids = self.existing_ids() if self.resume else set()
-        existing_counts: dict[int, int] = {}
-        if self.resume:
-            _, existing_counts = self.existing_year_counts()
-        pending: list[dict[str, Any]] = []
-        self.log(
-            "ingestion_started",
-            limit=self.limit,
-            batch_size=self.batch_size,
-            resume=self.resume,
-        )
-        checkpoint["status"] = "running"
-        checkpoint["updated_at"] = utc_now()
-        self.save_checkpoint(checkpoint)
+        """Persist complete page buffers before advancing any cursor.
 
-        openalex = self.settings["openalex"]
-        project = self.settings["project"]
-        subfields = "|".join(
-            subfield.lstrip("S")
-            for subfield in project["subfield_ids"]
-        )
+        A crash after a batch rename but before checkpoint persistence is
+        recovered by reading durable IDs and choosing a fresh batch number.
+        Replaying an old cursor is safe; skipping uncommitted pages is not.
+        """
+        scope = {"project": self.settings["project"], "openalex": {
+            k: self.settings["openalex"].get(k) for k in ("collection_mode", "sample_topic_ids")}, "limit": self.limit}
+        fingerprint = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+        files = sorted(self.raw_dir.glob("works_*.parquet"))
+        if files and not self.resume:
+            raise ValueError("Fresh extraction requires an empty raw directory; existing batches will not be overwritten")
+        if files and not self.checkpoint_path.exists():
+            raise ValueError("Existing batches have no configuration checkpoint; use a new output directory")
+        checkpoint = self.load_checkpoint()
+        if self.resume and self.checkpoint_path.exists() and checkpoint.get("config_fingerprint") != fingerprint:
+            raise ValueError("Cannot resume a different or unversioned extraction; use a new output directory")
+        seen_ids, year_counts = self.existing_year_counts() if self.resume else (set(), {})
+        seen_ids.discard(None)
+        if checkpoint.get("total_records", 0) > len(seen_ids):
+            raise ValueError("Checkpoint claims records that are not durable; refusing to skip them")
+        batch_number = max([int(p.stem.rsplit("_", 1)[1]) for p in files] + [0])
+        total_records = len(seen_ids)
+        pending: list[dict[str, Any]] = []
+        openalex, project = self.settings["openalex"], self.settings["project"]
         years = list(range(project["year_start"], project["year_end"] + 1))
         quotient, remainder = divmod(self.limit, len(years))
-        year_targets = {
-            year: quotient + (1 if index < remainder else 0)
-            for index, year in enumerate(years)
-        }
-        first_count: int | None = None
-        matching_counts: dict[int, int] = {}
-        resume_year = checkpoint.get("current_year")
-        with requests.Session() as session:
-            for year in years:
-                if resume_year is not None and year < int(resume_year):
-                    continue
-                year_records = (
-                    existing_counts.get(year, 0)
-                    if resume_year is not None and year == int(resume_year)
-                    else 0
-                )
-                year_target = year_targets[year]
-                cursor = (
-                    checkpoint["cursor"]
-                    if resume_year is not None and year == int(resume_year)
-                    else "*"
-                )
-                params: dict[str, str | int] = {
-                    "filter": (
-                        f"primary_topic.subfield.id:{subfields},"
-                        f"publication_year:{year}"
-                    ),
-                    "per-page": int(openalex["page_size"]),
-                    "cursor": cursor,
-                    "sort": "publication_date:asc",
-                    "select": SELECT_FIELDS,
-                    "mailto": self.mailto,
-                    "api_key": self.api_key,
-                }
-
-                while year_records < year_target and total_records < self.limit:
-                    payload = get_json(
-                        session,
-                        params,
-                        int(openalex["request_timeout_seconds"]),
-                        int(openalex["max_retries"]),
-                        float(openalex["retry_backoff_seconds"]),
-                    )
-                    meta = payload["meta"]
-                    if year not in matching_counts:
-                        matching_counts[year] = int(meta["count"])
-                    first_count = sum(matching_counts.values())
-
-                    unique_added = 0
-                    for source_record in payload["results"]:
-                        work = flatten_work(source_record)
-                        work_id = work["work_id"]
-                        if not work_id or work_id in seen_ids:
-                            continue
-                        seen_ids.add(work_id)
-                        pending.append(work)
-                        unique_added += 1
-                        year_records += 1
-                        total_records += 1
-                        if year_records >= year_target or total_records >= self.limit:
-                            break
-
-                    if unique_added:
-                        self.log(
-                            "page_collected",
-                            year=year,
-                            cursor_used=str(params["cursor"]),
-                            unique_records=unique_added,
-                            year_records=year_records,
-                            total_records=total_records,
-                        )
-
-                    next_cursor = meta.get("next_cursor")
-                    cursor = str(next_cursor) if next_cursor is not None else "*"
-                    params["cursor"] = cursor
-                    checkpoint.update(
-                        {
-                            "cursor": cursor,
-                            "current_year": year,
-                            "batch_number": batch_number,
-                            "total_records": total_records,
-                            "status": "running",
-                            "updated_at": utc_now(),
-                        }
-                    )
-                    self.save_checkpoint(checkpoint)
-
-                    if pending and len(pending) >= self.batch_size:
-                        batch_number += 1
-                        path, rows = self.write_batch(
-                            pending[: self.batch_size],
-                            batch_number,
-                        )
-                        pending = pending[self.batch_size :]
-                        checkpoint.update(
-                            {
-                                "cursor": cursor,
-                                "current_year": year,
-                                "batch_number": batch_number,
-                                "total_records": total_records,
-                                "status": "running",
-                                "updated_at": utc_now(),
-                            }
-                        )
-                        self.save_checkpoint(checkpoint)
-                        self.log(
-                            "batch_written",
-                            path=str(path.relative_to(ROOT)),
-                            rows=rows,
-                            year=year,
-                            total_records=total_records,
-                            cursor=cursor,
-                        )
-
-                    if next_cursor is None:
-                        break
-                    time.sleep(0.1)
-
-        if pending:
-            batch_number += 1
-            path, rows = self.write_batch(pending, batch_number)
-            self.log(
-                "batch_written",
-                path=str(path.relative_to(ROOT)),
-                rows=rows,
-                total_records=total_records,
-                cursor=cursor,
-            )
-
-        checkpoint.update(
-            {
-                "cursor": cursor or "*",
-                "batch_number": batch_number,
-                "total_records": total_records,
-                "status": "completed",
-                "updated_at": utc_now(),
-            }
-        )
+        targets = {year: quotient + (index < remainder) for index, year in enumerate(years)}
+        subfields = "|".join(s.lstrip("S") for s in project["subfield_ids"])
+        matching_counts = {int(y): int(n) for y, n in checkpoint.get("matching_counts", {}).items()}
+        resume_year, resume_cursor = checkpoint.get("current_year"), checkpoint.get("cursor", "*")
+        checkpoint.update(config_fingerprint=fingerprint, total_records=total_records,
+                          batch_number=batch_number, status="running", updated_at=utc_now())
         self.save_checkpoint(checkpoint)
-        self.log(
-            "ingestion_completed",
-            total_records=total_records,
-            matching_records=first_count,
-            batch_count=batch_number,
-            status=checkpoint["status"],
-        )
-        self.write_report(first_count, batch_number)
+        self.log("ingestion_started", limit=self.limit, batch_size=self.batch_size, resume=self.resume)
+        cursor = resume_cursor
+
+        def commit(year: int, next_cursor: str | None) -> None:
+            nonlocal batch_number, pending
+            if pending:
+                batch_number += 1
+                path, rows = self.write_batch(pending, batch_number)
+                pending = []
+                self.log("batch_written", path=str(path.relative_to(ROOT)), rows=rows,
+                         year=year, total_records=total_records)
+            checkpoint.update(cursor=next_cursor, current_year=year, batch_number=batch_number,
+                              total_records=total_records, matching_counts=matching_counts,
+                              year_counts=year_counts, status="running", updated_at=utc_now())
+            self.save_checkpoint(checkpoint)
+
+        with requests.Session() as session:
+            session.headers.update({"Authorization": f"Bearer {self.api_key}"})
+            for year in years:
+                year_records = year_counts.get(year, 0)
+                if year_records >= targets[year] or total_records >= self.limit:
+                    continue
+                cursor = resume_cursor if resume_year == year else "*"
+                if cursor is None:
+                    continue  # Previously exhausted source partition.
+                filters = [f"primary_topic.subfield.id:{subfields}", f"publication_year:{year}"]
+                if project.get("work_types"):
+                    filters.append("type:" + "|".join(project["work_types"]))
+                if project.get("exclude_retracted", False):
+                    filters.append("is_retracted:false")
+                params: dict[str, str | int] = {
+                    "filter": ",".join(filters), "per_page": int(openalex["page_size"]),
+                    "cursor": cursor, "sort": "publication_date:asc", "select": SELECT_FIELDS,
+                    "mailto": self.mailto,
+                }
+                visited = set()
+                while year_records < targets[year] and total_records < self.limit:
+                    if cursor in visited:
+                        raise RuntimeError("Repeated OpenAlex cursor; extraction stopped without advancing checkpoint")
+                    visited.add(cursor)
+                    payload = get_json(session, params, int(openalex["request_timeout_seconds"]),
+                                       int(openalex["max_retries"]), float(openalex["retry_backoff_seconds"]))
+                    matching_counts.setdefault(year, int(payload["meta"]["count"]))
+                    for record in payload["results"]:
+                        work = flatten_work(record)
+                        if not work["work_id"] or work["work_id"] in seen_ids:
+                            continue
+                        pending.append(work)
+                        seen_ids.add(work["work_id"])
+                        total_records += 1
+                        year_records += 1
+                        year_counts[year] = year_records
+                        if year_records >= targets[year] or total_records >= self.limit:
+                            break
+                    next_cursor = payload["meta"].get("next_cursor")
+                    if len(pending) >= self.batch_size:
+                        commit(year, next_cursor)
+                    if next_cursor is None:
+                        cursor = None
+                        break
+                    cursor = str(next_cursor)
+                    params["cursor"] = cursor
+                    time.sleep(0.1)
+                commit(year, cursor)
+        durable = len(self.existing_ids())
+        if durable != total_records:
+            raise RuntimeError("Durable records disagree with extraction count; collection was not marked complete")
+        checkpoint.update(cursor=cursor, batch_number=batch_number, total_records=durable,
+                          status="completed" if durable == self.limit else "source_exhausted",
+                          population_complete=False, updated_at=utc_now())
+        self.save_checkpoint(checkpoint)
+        self.log("ingestion_completed", total_records=durable, matching_records=sum(matching_counts.values()),
+                 batch_count=batch_number, status=checkpoint["status"])
+        self.write_report(sum(matching_counts.values()) if matching_counts else None, batch_number)
         return checkpoint
 
     def write_report(self, matching_records: int | None, batch_count: int) -> None:
@@ -406,7 +347,7 @@ class IngestionRun:
         lines = [
             "# OpenAlex ingestion report",
             "",
-            f"- Retrieval date: {datetime.now(timezone.utc).date().isoformat()}",
+            f"- Retrieval date: {datetime.now(UTC).date().isoformat()}",
             f"- Scope: publication years {project['year_start']}–{project['year_end']}",
             f"- OpenAlex subfields: {subfields}",
             f"- Matching corpus reported by OpenAlex: "
@@ -414,7 +355,7 @@ class IngestionRun:
             "- Matching corpus reported by OpenAlex: unavailable",
             f"- Records collected: {checkpoint['total_records']:,}",
             f"- Parquet batches: {batch_count}",
-            f"- Output: `data/raw/works_*.parquet`",
+            "- Output: `data/raw/works_*.parquet`",
             f"- Status: {checkpoint['status']}",
             "",
             "## Limitations",
