@@ -1,0 +1,26 @@
+# Local environment and credentials
+.env
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated datasets
+/data/raw/*
+!/data/raw/.gitkeep
+/data/processed/*
+!/data/processed/.gitkeep
+*.parquet
+
+# Local logs and editor files
+/logs/
+.DS_Store
+Thumbs.db
+.vscode/
