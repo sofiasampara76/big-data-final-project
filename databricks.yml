@@ -13,6 +13,9 @@ variables:
     default: research-trends
   secret_key:
     default: openalex-api-key
+  app_git_branch:
+    description: Reviewed Git branch used when deploying the explorer
+    default: feature/scoring-graph-fixes
 
 sync:
   exclude:
@@ -28,16 +31,20 @@ sync:
     - outputs/**
     - data/**
     - dist/**
-    # Keep the export for local compatibility, but let Apps use uv.lock and
-    # Python 3.12 instead of its older pip/preinstalled-package environment.
-    - requirements.txt
+    # Optional pip export; Apps uses pyproject.toml and uv.lock.
+    - requirements-local.txt
 
 resources:
   apps:
     explorer:
       name: research-landscape-synevir
       description: Scientific Research Landscape Explorer
-      source_code_path: .
+      git_repository:
+        url: https://github.com/sofiasampara76/big-data-final-project
+        provider: gitHub
+        auto_deploy: false
+      git_source:
+        branch: ${var.app_git_branch}
       resources:
         - name: sql-warehouse
           sql_warehouse:

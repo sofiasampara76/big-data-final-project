@@ -49,3 +49,7 @@ A short demo verifies the dataset header, compares topics in count/share views, 
 If the app is waiting for a dataset or warehouse, allow the warehouse to start and refresh. An operator should inspect app logs, the warehouse resource, and service-principal table permissions. This state never displays replacement data. A new release appears only after successful validation/publication; failed runs leave the current release available. Follow [README deployment commands](../README.md).
 
 For a temporary connection failure, use the committed [analysis report](analysis_report.md), figures, and [successful run](cloud_run.md) as evidence. Synthetic preview is useful for development, but is not a backup of the findings. A classification model is not implemented. Releases published before the network stage show a notice in the network tab until the pipeline is run again.
+
+## Team development and deployment
+
+The explorer is Git-backed: repository `sofiasampara76/big-data-final-project`, branch `feature/scoring-graph-fixes`. Create a feature branch from the current integrated code, push changes, and open a PR. To update the live app after review, commit/push the selected code and use **Deploy → From Git** on the app Overview page, or the README's bundle command. The deployment records the exact resolved commit. Deployment is manual for this public repository. The app URL, permissions, warehouse and published dataset remain associated with the existing app; ingestion/analysis changes require a separate pipeline run and new dataset ID.

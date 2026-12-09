@@ -57,7 +57,11 @@ Create the `research-trends` secret scope and save a verified OpenAlex key as `o
 
 The prefix isolates this project from other work in the shared schema. [`docs/data_contract.md`](docs/data_contract.md) lists public interfaces. App reads are pinned to a published dataset ID; failed or partial runs do not replace the displayed dataset. Published datasets are immutable.
 
-The app uses the committed `pyproject.toml`/`uv.lock` with Python 3.12. The bundle excludes the local `requirements.txt` export so Databricks Apps does not choose its older pip-based environment. Update dependencies through `uv`, regenerate the lock/export, and redeploy.
+The explorer deploys directly from the public GitHub repository and `feature/scoring-graph-fixes`, configured by `app_git_branch` in the bundle. Commit and push app changes before deploying. `databricks bundle run explorer` or the app Overview page's **Deploy → From Git** pulls the selected branch and records its resolved commit. To deploy an exact revision, use `databricks apps deploy research-landscape-synevir --git-commit <sha> --profile research-trends`.
+
+The root `app.yaml` defines the Streamlit command and default `workspace.default` data location for UI/API deployments; bundle configuration can override command/environment values. The app uses `pyproject.toml`, `uv.lock`, and `.python-version` for the Python 3.12 environment. The optional pip export is named `requirements-local.txt` so Apps selects the locked uv environment. Update dependencies through `uv`, regenerate that export if needed, then commit, push and deploy.
+
+Deployments are manual: GitHub auto-deploy on push requires a private repository, whereas this repository is public. See [Databricks Git deployment](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy). Notebook job files continue to synchronize through the bundle; app deployment does not start acquisition or change the published dataset. After the team's PR chain is merged, set `app_git_branch` to the agreed shared branch.
 
 ## Analysis
 
