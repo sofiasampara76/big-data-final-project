@@ -358,9 +358,9 @@ class Pipeline:
             if existing[0].fingerprint != manifest["fingerprint"]:
                 raise ValueError("A published dataset ID cannot be replaced with different analytical results")
             return manifest
-        from research_trends.contracts import contract_views
+        from research_trends.contracts import app_graph_views, contract_views
 
-        views = contract_views(self.namespace)
+        views = {**contract_views(self.namespace), **app_graph_views(self.namespace)}
         for name, query in views.items():
             self.spark.sql(f"CREATE OR REPLACE VIEW {self.table(name)} AS {query}")
         if self.app_principal:
@@ -368,8 +368,7 @@ class Pipeline:
             # The existing Free Edition workspace catalog/default schema grant
             # USE to workspace principals. The owner of this project's tables
             # can grant SELECT without needing catalog-level grant authority.
-            for name in ("dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation", "gold_metadata_topic_year", "gold_topic_pairs", "gold_network_nodes",
-                         "gold_network_evaluation", "gold_network_history", "silver_works", *views):
+            for name in ("dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation", "gold_metadata_topic_year", "silver_works", *views):
                 self.spark.sql(f"GRANT SELECT ON TABLE {self.table(name)} TO `{principal}`")
         # Grant failures cannot expose a new release. The single Delta append is
         # the visibility boundary; never replace a shared 'current' directory.

@@ -10,6 +10,7 @@ import yaml
 
 TABLE_PREFIX = "research_trends_"
 VOLUME_NAME = "research_trends_raw"
+GRAPH_TABLES = ("gold_topic_pairs", "gold_network_nodes", "gold_network_evaluation", "gold_network_history")
 
 
 @dataclass(frozen=True)

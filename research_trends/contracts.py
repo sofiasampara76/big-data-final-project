@@ -1,5 +1,15 @@
 """SQL compatibility views for the team's documented interfaces."""
-from research_trends.config import TABLE_PREFIX, identifier
+from research_trends.config import GRAPH_TABLES, TABLE_PREFIX, identifier
+
+
+def app_graph_views(namespace: str) -> dict[str, str]:
+    """Owner-rights views avoid requiring MANAGE on a teammate's shared tables.
+
+    All published IDs remain queryable, so an app pinned to an older release stays consistent.
+    """
+    registry = f"{namespace}.{identifier(TABLE_PREFIX + 'dataset_releases')}"
+    return {"app_" + name: f"SELECT t.* FROM {namespace}.{identifier(TABLE_PREFIX + name)} t "
+            f"JOIN {registry} r ON t.dataset_id = r.dataset_id" for name in GRAPH_TABLES}
 
 
 def contract_views(namespace: str) -> dict[str, str]:

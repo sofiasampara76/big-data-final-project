@@ -6,7 +6,13 @@ import pytest
 
 from research_trends.analysis import analytic_fingerprint, validate_panel
 from research_trends.config import ProjectConfig
-from research_trends.data_access import MissingTableError, QueryError, optional_tables, validate_table
+from research_trends.data_access import (
+    MissingTableError,
+    QueryError,
+    WarehouseReader,
+    optional_tables,
+    validate_table,
+)
 from research_trends.openalex import IngestionError, acquire_panel, ingest_works
 from research_trends.storage import FileStore, write_json
 
@@ -43,6 +49,25 @@ def test_optional_absence_is_different_from_failed_reads():
 
     with pytest.raises(TimeoutError):
         optional_tables(Failed(), ["gold_network_nodes"], "release")
+
+
+def test_shared_graph_reads_use_published_owner_rights_views():
+    from research_trends.contracts import app_graph_views
+
+    views = app_graph_views("`workspace`.`default`")
+    assert len(views) == 4
+    assert all("dataset_releases" in query and "t.dataset_id = r.dataset_id" in query for query in views.values())
+    reader = WarehouseReader("warehouse", "workspace", "default", client=object())
+    statements = []
+
+    def query(sql, params):
+        statements.append(sql)
+        return pd.DataFrame({"dataset_id": [params["dataset_id"]]})
+
+    reader.query = query
+    reader.read("gold_network_nodes", "release")
+    assert "research_trends_app_gold_network_nodes" in statements[0]
+    assert "WHERE dataset_id = :dataset_id" in statements[0]
 
 
 def test_a_topic_cannot_disappear_even_when_remaining_counts_reconcile():

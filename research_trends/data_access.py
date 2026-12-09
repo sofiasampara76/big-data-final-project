@@ -5,7 +5,7 @@ import time
 
 import pandas as pd
 
-from research_trends.config import TABLE_PREFIX, identifier
+from research_trends.config import GRAPH_TABLES, TABLE_PREFIX, identifier
 
 
 class QueryError(RuntimeError):
@@ -107,7 +107,8 @@ class WarehouseReader:
     def read(self, name: str, dataset: str, expected=None) -> pd.DataFrame:
         if name not in READABLE_TABLES or name == "dataset_releases":
             raise ValueError("Table is outside the explorer's read contract")
-        frame = self.query(f"SELECT * FROM {self.namespace}.{identifier(TABLE_PREFIX + name)} WHERE dataset_id = :dataset_id",
+        read_name = "app_" + name if name in GRAPH_TABLES else name
+        frame = self.query(f"SELECT * FROM {self.namespace}.{identifier(TABLE_PREFIX + read_name)} WHERE dataset_id = :dataset_id",
                            {"dataset_id": dataset})
         return validate_table(frame, dataset, expected)
 

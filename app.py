@@ -34,7 +34,7 @@ LABELS = {"growth": "Publication growth", "relative_growth": "Relative growth", 
 # Indicators are stored in log units; the explorer shows them in units people read directly.
 READABLE = {
     "growth": (np.exp, "Papers vs the previous 3 years (×)", "{:.2f}×"),
-    "relative_growth": (np.exp, "Times faster than the whole field (×)", "{:.2f}×"),
+    "relative_growth": (np.exp, "Topic / field growth factor (×)", "{:.2f}×"),
     "acceleration": (lambda x: 100 * x, "Change in yearly growth rate (≈ percentage points)", "{:+.0f} pts"),
     "composite": (lambda x: x, "Composite score (0–100)", "{:.0f}"),
     "composite_candidate": (lambda x: x, "Exploratory score (0–100)", "{:.0f}"),
@@ -239,7 +239,7 @@ with findings:
     bars = px.bar(top.iloc[::-1], x="vs_field", y="topic_name", orientation="h", color="Size",
                   color_discrete_map={"Also among the largest topics": PALETTE[2], "Smaller topic": PALETTE[0]},
                   hover_data={"recent_count": ":,", "vs_field": ":.2f"}, height=340, text="vs_field",
-                  labels={"vs_field": f"Times faster than the field, {latest_cutoff - 2}–{latest_cutoff}",
+                  labels={"vs_field": f"Topic / field growth factor, {latest_cutoff - 2}–{latest_cutoff}",
                           "topic_name": "", "recent_count": "Recent publications"})
     bars.update_traces(texttemplate="%{x:.1f}×", textposition="outside", cliponaxis=False)
     bars.add_vline(x=1, line_dash="dot", line_color="#7d8c93", annotation_text="same pace as the field",
@@ -332,8 +332,8 @@ with landscape:
 with rankings:
     st.subheader("Compare indicators of growing attention")
     howto("Each indicator compares a topic's last three years with the three years before the <b>cutoff year</b>. "
-          "<b>Publication growth</b>: papers now vs before (2× = doubled). <b>Relative growth</b>: how many times faster "
-          "than the whole field (1× = same pace, below 1× = losing share). <b>Acceleration</b>: how much the yearly "
+          "<b>Publication growth</b>: papers now vs before (2× = doubled). <b>Relative growth</b>: topic growth factor "
+          "divided by the field growth factor (1× = same pace, below 1× = losing share). <b>Acceleration</b>: how much the yearly "
           "growth rate rose or fell between the two periods (+10 pts = e.g. from 5% to 15% a year). <b>Composite</b>: "
           "a legacy comparison that counts the growth ordering twice. The exploratory score averages relative growth "
           "and acceleration percentiles equally. Use <b>Explain a topic</b> for the components.")
@@ -575,7 +575,7 @@ with network_tab:
                                  width="medium", help="Share of the topic's links that go to each community"),
                              "Growth vs field": st.column_config.NumberColumn(
                                  format="%.2f×", width="small",
-                                 help="How many times faster than the field it grew in the last three years")})
+                                 help="Topic growth factor divided by field growth factor over the comparison windows")})
             st.caption("Community codes match the map legend above.")
         with st.expander("Explore the neighbours of any topic"):
             options = nodes.sort_values("topic_name").index.tolist()
