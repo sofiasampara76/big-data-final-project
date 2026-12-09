@@ -5,6 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from research_trends.analysis import primary_evaluation
+
 WINDOW = 3
 
 
@@ -53,6 +55,7 @@ def backtest(evaluation: pd.DataFrame, threshold: int = 100) -> pd.DataFrame:
     """Mean historical agreement of each indicator with the later share change."""
     thresholds = sorted(evaluation.threshold.unique())
     chosen = threshold if threshold in thresholds else thresholds[len(thresholds) // 2]
+    evaluation = primary_evaluation(evaluation)
     rows = evaluation[(evaluation.threshold == chosen) & evaluation.spearman.notna()]
     out = (rows.groupby("method")[["spearman", "top_k_overlap", "random_expected_overlap"]].mean()
            .join(rows.groupby("method").spearman.agg(spearman_min="min", spearman_max="max"))
@@ -89,8 +92,8 @@ def network_position(nodes: pd.DataFrame, signals: pd.DataFrame, network_evaluat
 
 # Wording rules. Every qualitative claim in the findings tab comes from one of these thresholds, so a different
 # sample or release changes the sentence instead of leaving a claim the numbers no longer support.
-MARGIN = 0.1  # difference in Spearman treated as "clearly better/worse"
-NEGLIGIBLE = 0.1  # partial correlation treated as "adds nothing"
+MARGIN = 0.1  # descriptive wording threshold, not a significance or equivalence test
+NEGLIGIBLE = 0.1  # descriptive threshold for a small measured additional association
 BRIDGE_MARGIN = 0.05  # difference in median participation treated as "more/less bridging"
 FIELD_CHANGE = 1.5  # field growth ratio treated as substantial
 
@@ -98,7 +101,7 @@ FIELD_CHANGE = 1.5  # field growth ratio treated as substantial
 def strength(rho: float) -> str:
     """Plain-language size of a Spearman correlation."""
     if pd.isna(rho):
-        return "no measurable relation"
+        return "an unavailable association"
     size = abs(rho)
     word = ("no clear relation" if size < 0.2 else "a weak relation" if size < 0.4
             else "a moderate relation" if size < 0.6 else "a strong relation")
@@ -148,8 +151,7 @@ def field_step(panel: pd.DataFrame) -> dict:
     if paradox is not None:
         body += (f"*{paradox.topic_name}* went from {paradox.n_early:,.0f} to {paradox.n_late:,.0f} papers a year "
                  f"({paradox.count_change:+.0%}), yet its share of the field fell from {paradox.share_early:.1f}% "
-                 f"to {paradox.share_late:.1f}%. **That is why every indicator here measures growth relative to "
-                 "the field.**")
+                  f"to {paradox.share_late:.1f}%. **Counts and field-relative measures answer different questions.**")
     else:
         body += "No topic grew in count while losing share, so here counts and shares agree on direction."
     return {"title": title, "body": body, "conclusion": conclusion, "paradox": paradox, "field": field}
@@ -170,12 +172,12 @@ def gainers_step(top: pd.DataFrame) -> dict:
 def backtest_step(scores: pd.DataFrame, labels: dict) -> dict:
     by = scores.set_index("method").spearman
     indicators = by.drop("volume", errors="ignore")
-    best = indicators.idxmax()
+    best = "relative_growth" if "relative_growth" in indicators else indicators.idxmax()
     cutoffs = scores.attrs.get("cutoffs", [])
     years = ", ".join(str(c) for c in cutoffs[:-1]) + f" and {cutoffs[-1]}" if len(cutoffs) > 1 else \
         ", ".join(map(str, cutoffs))
-    body = (f"We pretended it was {years}, scored topics with only the data available then, and checked which topics "
-            f"gained share in the next two years. **{labels[best]}** ranked them best, with "
+    body = (f"At cutoffs {years}, we scored topics using publication years through each cutoff and checked which topics "
+            f"gained share in the next two years. **{labels[best]}** is the primary ranking, with "
             f"{strength(by[best])} to what happened (ρ = {by[best]:.2f})")
     title = f"Would we have seen it coming? {labels[best]} shows {strength(by[best])}"
     conclusion = f"**{labels[best]}** has {strength(by[best])} to later share change"
@@ -187,12 +189,12 @@ def backtest_step(scores: pd.DataFrame, labels: dict) -> dict:
         return (per_cutoff[a] - per_cutoff[b]).tolist()
 
     if "volume" in by:
-        versus = _compare(by[best], by.volume, "clearly better than", "about as good as", "worse than",
-                          diffs(best, "volume"), "better on average, but not in every year, than")
+        versus = _compare(by[best], by.volume, "a higher mean association than", "a similar mean association to", "a lower mean association than",
+                           diffs(best, "volume"), "a higher mean association, with mixed yearly differences, than")
         body += f", {versus} simply picking the biggest topics (ρ = {by.volume:.2f})"
-        title = _compare(by[best], by.volume, "Would we have seen it coming? Growth signals beat picking the biggest topics",
-                         "Would we have seen it coming? Growth signals do no better than picking the biggest topics",
-                         "Would we have seen it coming? Picking the biggest topics works better",
+        title = _compare(by[best], by.volume, "Growth has a higher mean historical association than topic size",
+                          "Growth and topic size have similar mean historical associations",
+                          "Topic size has a higher mean historical association than growth",
                          diffs(best, "volume"),
                          "Would we have seen it coming? Growth signals help in some years, not all")
         conclusion += f", {versus} topic size alone"
@@ -201,9 +203,12 @@ def backtest_step(scores: pd.DataFrame, labels: dict) -> dict:
         body += f"**Acceleration** shows {strength(by.acceleration)} (ρ = {by.acceleration:.2f}). "
         conclusion += f"; acceleration shows {strength(by.acceleration)}"
     if {"composite", "growth"} <= set(by.index):
-        body += "The composite score is " + _compare(by.composite, by.growth, "better than", "no better than",
-                                                       "worse than", diffs("composite", "growth"),
-                                                       "not consistently different from") + " plain growth. "
+        body += "The legacy composite has " + _compare(by.composite, by.growth, "a higher mean association than", "a similar mean association to",
+                                                       "a lower mean association than", diffs("composite", "growth"),
+                                                       "mixed differences from") + " plain growth. "
+    if "composite_candidate" in by:
+        body += (f"The exploratory 50/50 relative-growth–acceleration score has mean ρ = {by.composite_candidate:.2f}; "
+                 "it is not the default ranking. ")
     if {"growth", "relative_growth"} <= set(by.index) and abs(by.growth - by.relative_growth) < 1e-9:
         body += "Relative growth gives exactly the same order as growth: subtracting the field's growth shifts every topic equally. "
     return {"title": title, "body": body, "conclusion": conclusion + "."}
@@ -216,22 +221,23 @@ def network_step(position: dict, intro: bool = True) -> dict:
     where = (f"all come from one of the {position['communities']} communities" if position["communities_with_top"] == 1
              else f"come from **{position['communities_with_top']}** of the {position['communities']} communities")
     partial = position["partial"]
-    if pd.isna(partial) or abs(partial) < NEGLIGIBLE:
-        adds, title = "it adds nothing", "Does being a bridge between research communities help? Not beyond growth"
-        conclusion = ("**Network position is descriptive, not predictive** here: it shows where topics sit, but adds "
-                      "nothing to growth for forecasting.")
+    if pd.isna(partial):
+        adds, title = "the additional association is unavailable", "The additional network association could not be estimated"
+        conclusion = "**The additional network association is unavailable**; this is not evidence of no effect."
+    elif abs(partial) < NEGLIGIBLE:
+        adds, title = "the additional association is small", "Bridging has a small additional association in these comparisons"
+        conclusion = "**The measured additional association is small**; this does not establish absence of an effect."
     elif not consistent(position.get("partials", []), partial):
         adds = ("there is no consistent extra signal: the effect changes size or sign between cutoff years ("
                 + ", ".join("—" if pd.isna(v) else f"{v:.2f}" for v in position.get("partials", [])) + ")")
-        title = "Does being a bridge between research communities help? No consistent effect beyond growth"
-        conclusion = ("**Network position shows no consistent forecasting value** beyond growth; it is descriptive "
-                      "here.")
+        title = "No consistent additional association across cutoffs"
+        conclusion = "**The additional association varies across historical cutoffs.**"
     elif partial > 0:
-        adds, title = "it still adds some information", "Being a bridge between communities adds something beyond growth"
-        conclusion = "**Network position adds some forecasting information** beyond growth."
+        adds, title = "there is a positive additional association", "Bridging has a positive additional association"
+        conclusion = "**Network position has a positive additional association** after accounting for growth."
     else:
-        adds, title = "it points the other way", "Bridging topics grow less than their growth alone suggests"
-        conclusion = "**Bridging is a negative signal** once growth is known."
+        adds, title = "there is a negative additional association", "Bridging has a negative additional association"
+        conclusion = "**Bridging has a negative additional association** after accounting for growth."
     body = (f"Topics that OpenAlex often assigns to the same paper form **{position['communities']} research communities**. "
             if intro else "")
     body += (f"The top {position['k']} growers {where} and {bridging} other topics (median bridging "
@@ -306,6 +312,9 @@ def map_step(membership: pd.Series, layer_phrase: str) -> dict:
     sizes = linked.value_counts()
     unlinked = int((membership == UNLINKED).sum())
     title = f"Topics fall into {len(sizes)} communities that are studied together"
+    if sizes.empty:
+        return {"title": "No linked topic communities were observed",
+                "body": f"{layer_phrase} No multi-topic communities were observed among {len(membership)} topics in this sample."}
     body = (f"{layer_phrase} An automatic clustering groups the {len(linked)} linked topics into **{len(sizes)} communities** "
             f"(groups of topics linked far more to each other than to the rest); "
             f"the largest, *{sizes.index[0]}*, holds {sizes.iloc[0]} topics.")
@@ -375,23 +384,36 @@ def thirds(history: pd.DataFrame, metric: str, metric_label: str, layer: str = "
     """At every historical cutoff, split eligible topics into thirds by growth and by a network metric, then report
     the typical later change in share for each third (geometric mean over topics and cutoffs, in percent)."""
     data = history[history.layer == layer].dropna(subset=[metric, "growth", "outcome"])
-    rows = []
-    for by, column in (("Publication growth", "growth"), (metric_label, metric)):
-        for _, group in data.groupby("cutoff"):
+    rows, omitted, used = [], [], []
+    for cutoff, group in data.groupby("cutoff"):
+        try:
             if len(group) < 3:
-                continue
-            third = pd.qcut(group[column].rank(method="first"), 3, labels=list(THIRDS))
+                raise ValueError("Too few observations")
+            splits = {by: pd.qcut(group[column], 3, labels=list(THIRDS))
+                      for by, column in (("Publication growth", "growth"), (metric_label, metric))}
+            if any(split.nunique() != 3 for split in splits.values()):
+                raise ValueError("Empty quantile group")
+        except ValueError:
+            omitted.append(int(cutoff))
+            continue
+        used.append(int(cutoff))
+        for by, third in splits.items():
             rows.append(group.assign(third=third, by=by)[["by", "third", "outcome"]])
     if not rows:
-        return pd.DataFrame(columns=["by", "third", "change", "topics"])
+        empty = pd.DataFrame(columns=["by", "third", "change", "topics"])
+        empty.attrs.update(reason="Insufficient variation to form three groups without splitting tied values.",
+                           omitted_cutoffs=omitted)
+        return empty
     tidy = pd.concat(rows)
     out = tidy.groupby(["by", "third"], observed=True).outcome.agg(["mean", "count"]).reset_index()
     out["change"] = (np.exp(out["mean"]) - 1) * 100
-    out.attrs.update(cutoffs=sorted(data.cutoff.unique()), metric_label=metric_label)
+    out.attrs.update(cutoffs=used, omitted_cutoffs=omitted, metric_label=metric_label)
     return out.rename(columns={"count": "topics"}).drop(columns="mean")
 
 
 def thirds_step(table: pd.DataFrame) -> str:
+    if table.empty:
+        return table.attrs.get("reason", "Not enough observations to compare thirds.")
     label = table.attrs.get("metric_label", "the network measure")
 
     def gap(by):
@@ -408,8 +430,11 @@ def thirds_step(table: pd.DataFrame) -> str:
                else "separates them less clearly than growth" if ratio < PARTIAL_SPLIT
                else "separates them about as well as growth")
     cutoffs = table.attrs.get("cutoffs", [])
-    span = f"{cutoffs[0]}–{cutoffs[-1]}" if cutoffs else "each cutoff"
-    return (f"At every historical cutoff ({span}) topics were split into thirds, using only data up to that year. "
+    span = ", ".join(map(str, cutoffs)) if cutoffs else "each cutoff"
+    omitted = table.attrs.get("omitted_cutoffs", [])
+    omitted_text = (" Cutoffs omitted because ties prevented three nonempty groups: "
+                    + ", ".join(map(str, omitted)) + ".") if omitted else ""
+    return (f"At usable historical cutoffs ({span}) topics were split into thirds without splitting tied values. "
             f"Sorted by **publication growth**, the top third later changed its share by {g_top:+.0f}% and the bottom "
             f"third by {g_bottom:+.0f}% — a gap of {growth_gap:.0f} points. Sorted by **{label.lower()}**, the gap is "
-            f"{metric_gap:+.0f} points ({m_top:+.0f}% vs {m_bottom:+.0f}%): it {verdict}.")
+            f"{metric_gap:+.0f} points ({m_top:+.0f}% vs {m_bottom:+.0f}%): it {verdict}." + omitted_text)

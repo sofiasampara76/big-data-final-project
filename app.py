@@ -12,7 +12,8 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from research_trends import story
-from research_trends.data_access import WarehouseReader
+from research_trends.analysis import primary_evaluation
+from research_trends.data_access import WarehouseReader, optional_tables
 
 st.set_page_config(page_title="Research Landscape", page_icon="◈", layout="wide")
 st.markdown("""<style>
@@ -28,13 +29,15 @@ st.markdown("""<style>
 
 PALETTE = ["#167b78", "#d49539", "#526bb2", "#b46578", "#6b8e50"]
 LABELS = {"growth": "Publication growth", "relative_growth": "Relative growth", "acceleration": "Acceleration",
-          "composite": "Composite score", "volume": "Current publication volume"}
+          "composite": "Legacy composite (duplicated growth)",
+          "composite_candidate": "Exploratory 50/50 composite", "volume": "Current publication volume"}
 # Indicators are stored in log units; the explorer shows them in units people read directly.
 READABLE = {
     "growth": (np.exp, "Papers vs the previous 3 years (×)", "{:.2f}×"),
-    "relative_growth": (np.exp, "Times faster than the whole field (×)", "{:.2f}×"),
+    "relative_growth": (np.exp, "Topic / field growth factor (×)", "{:.2f}×"),
     "acceleration": (lambda x: 100 * x, "Change in yearly growth rate (≈ percentage points)", "{:+.0f} pts"),
     "composite": (lambda x: x, "Composite score (0–100)", "{:.0f}"),
+    "composite_candidate": (lambda x: x, "Exploratory score (0–100)", "{:.0f}"),
     "volume": (lambda x: x, "Papers in the cutoff year", "{:,.0f}"),
 }
 
@@ -70,8 +73,8 @@ def release():
 
 
 @st.cache_data(ttl=3600)
-def read_table(name, dataset, fingerprint):
-    return reader().read(name, dataset)
+def read_table(name, dataset, fingerprint, expected=None):
+    return reader().read(name, dataset, expected) if expected else reader().read(name, dataset)
 
 
 @st.cache_data(ttl=3600)
@@ -80,21 +83,16 @@ def publication_examples(topic, dataset, fingerprint):
 
 
 @st.cache_data(ttl=3600)
-def network_frames(dataset, fingerprint):
+def network_frames(dataset, fingerprint, expected=None):
     """Network tables arrived after the first release; older releases simply lack them."""
-    try:
-        return {name: reader().read(name, dataset) for name in NETWORK_TABLES}
-    except Exception:
-        return None
+    return optional_tables(reader(), NETWORK_TABLES, dataset, expected)
 
 
 @st.cache_data(ttl=3600)
-def network_history(dataset, fingerprint):
+def network_history(dataset, fingerprint, expected=None):
     """Per-topic rows behind the historical network test; absent from releases built before it existed."""
-    try:
-        return reader().read("gold_network_history", dataset)
-    except Exception:
-        return None
+    frames = optional_tables(reader(), ("gold_network_history",), dataset, expected)
+    return frames["gold_network_history"] if frames else None
 
 
 @st.cache_data
@@ -135,13 +133,13 @@ try:
         st.warning("Synthetic preview — these curves and evaluation results are test examples, not OpenAlex findings.")
     elif LOCAL_DIR:
         manifest = release()
-        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"]) for name in
+        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables", {}).get(name)) for name in
                   ("gold_topic_year", "gold_indicators", "gold_evaluation", "dim_topics", "gold_reconciliation")}
         st.info("Local OpenAlex build: real topic counts for the whole field, and a random sample of "
                 f"{manifest.get('metadata_records', 0):,} works for examples and the topic network.")
     else:
         manifest = release()
-        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"]) for name in
+        frames = {name: read_table(name, manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables", {}).get(name)) for name in
                   ("gold_topic_year", "gold_indicators", "gold_evaluation", "dim_topics", "gold_reconciliation")}
 except Exception as exc:
     st.info("The explorer is waiting for a published dataset or an available SQL warehouse.")
@@ -157,7 +155,8 @@ panel["share_pct"] = panel.n / panel.field_n * 100
 topic_names = dict(zip(topics.topic_id, topics.topic_name, strict=True))
 FIELD = " & ".join(sorted(topics.subfield_name.dropna().unique())) if "subfield_name" in topics else "the selected field"
 FIELD_RATIO = story.field_totals(panel).iloc[-1] / story.field_totals(panel).iloc[0]
-SAMPLE = "a random sample" if manifest.get("collection_mode") == "local_random_sample" else "the bounded metadata corpus"
+SAMPLE = ("a seeded sample within each year" if manifest.get("metadata_selection") == "random" else
+          "a random sample" if manifest.get("collection_mode") == "local_random_sample" else "the bounded metadata corpus")
 eyebrow.markdown(f'<div class="eyebrow">SCIENTIFIC RESEARCH · {int(panel.year.min())}–{int(panel.year.max())}</div>',
                  unsafe_allow_html=True)
 lead.markdown(f'<div class="lead">Which research topics in {FIELD} are really gaining attention, could we have seen it '
@@ -174,6 +173,10 @@ with st.sidebar:
     if st.button("Refresh published dataset", width="stretch"):
         release.clear()
         read_table.clear()
+        publication_examples.clear()
+        network_frames.clear()
+        network_history.clear()
+        layout.clear()
         st.rerun()
     st.divider()
     st.caption("Retrospective analysis under current topic classifications. Scores describe attention and growth, not scientific importance.")
@@ -182,8 +185,13 @@ a, b, c = st.columns(3)
 a.metric("Topics in the panel", f"{panel.topic_id.nunique():,}")
 b.metric("Publications represented", f"{int(panel.n.sum()):,}")
 c.metric("Publication years", f"{int(panel.year.min())}–{int(panel.year.max())}")
-network = ({name: frames[name] for name in NETWORK_TABLES} if DEMO else
-           network_frames(manifest["dataset_id"], manifest["fingerprint"]))
+network_error = None
+try:
+    network = ({name: frames[name] for name in NETWORK_TABLES} if DEMO else
+               network_frames(manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables")))
+except Exception:
+    network, network_error = None, "Network data could not be loaded. Check warehouse permissions/availability and refresh."
+    st.error(network_error)
 if network is not None and network["gold_network_nodes"].empty:
     network = None
 howto("<b>Start with Key findings</b>: four steps that answer the question above, each with the chart behind it. "
@@ -194,10 +202,8 @@ findings, landscape, rankings, network_tab, evidence = st.tabs(
     ["Key findings", "Topic explorer", "Indicators", "Topic network", "Methodology"])
 
 with findings:
-    howto("Every sentence below is generated from the published tables. Words such as <i>clearly better</i> or "
-          f"<i>adds nothing</i> follow fixed thresholds (Spearman difference ≥ {story.MARGIN}, |partial ρ| < "
-          f"{story.NEGLIGIBLE}), and an effect is claimed only if it has the same sign in every historical year. A "
-          "different release changes the conclusions rather than leaving claims the numbers no longer support.")
+    howto("The explanations below are generated from the published tables. Wording follows fixed descriptive "
+          "thresholds; these are not significance or equivalence tests. Comparisons remain retrospective.")
     step = story.field_step(panel)
     field, paradox = step["field"], step["paradox"]
     conclusions = [step["conclusion"]]
@@ -233,7 +239,7 @@ with findings:
     bars = px.bar(top.iloc[::-1], x="vs_field", y="topic_name", orientation="h", color="Size",
                   color_discrete_map={"Also among the largest topics": PALETTE[2], "Smaller topic": PALETTE[0]},
                   hover_data={"recent_count": ":,", "vs_field": ":.2f"}, height=340, text="vs_field",
-                  labels={"vs_field": f"Times faster than the field, {latest_cutoff - 2}–{latest_cutoff}",
+                  labels={"vs_field": f"Topic / field growth factor, {latest_cutoff - 2}–{latest_cutoff}",
                           "topic_name": "", "recent_count": "Recent publications"})
     bars.update_traces(texttemplate="%{x:.1f}×", textposition="outside", cliponaxis=False)
     bars.add_vline(x=1, line_dash="dot", line_color="#7d8c93", annotation_text="same pace as the field",
@@ -248,7 +254,7 @@ with findings:
     step = story.backtest_step(scores, LABELS)
     conclusions.append(step["conclusion"])
     st.subheader("3 · " + step["title"])
-    shown_scores = scores[scores.method != "relative_growth"].sort_values("spearman")
+    shown_scores = scores[scores.method != "growth"].sort_values("spearman")
     shown_scores["Indicator"] = shown_scores.method.map(LABELS).replace(
         {"Current publication volume": "Baseline: pick the biggest topics"})
     test = go.Figure(go.Scatter(
@@ -269,7 +275,7 @@ with findings:
     position = story.network_position(network["gold_network_nodes"], signals, network["gold_network_evaluation"])         if network else None
     if position is None:
         st.subheader("4 · Research communities")
-        st.info("This dataset has no topic network yet, so this step cannot be shown.")
+        st.info(network_error or "This dataset has no topic network yet, so this step cannot be shown.")
     else:
         step = story.network_step(position)
         conclusions.append(step["conclusion"])
@@ -326,13 +332,15 @@ with landscape:
 with rankings:
     st.subheader("Compare indicators of growing attention")
     howto("Each indicator compares a topic's last three years with the three years before the <b>cutoff year</b>. "
-          "<b>Publication growth</b>: papers now vs before (2× = doubled). <b>Relative growth</b>: how many times faster "
-          "than the whole field (1× = same pace, below 1× = losing share). <b>Acceleration</b>: how much the yearly "
+          "<b>Publication growth</b>: papers now vs before (2× = doubled). <b>Relative growth</b>: topic growth factor "
+          "divided by the field growth factor (1× = same pace, below 1× = losing share). <b>Acceleration</b>: how much the yearly "
           "growth rate rose or fell between the two periods (+10 pts = e.g. from 5% to 15% a year). <b>Composite</b>: "
-          "average of the three ranks (0–100). Use <b>Explain a topic</b> to see where a score comes from.")
+          "a legacy comparison that counts the growth ordering twice. The exploratory score averages relative growth "
+          "and acceleration percentiles equally. Use <b>Explain a topic</b> for the components.")
     left_control, right_control = st.columns([1, 2])
     cutoff = left_control.selectbox("Cutoff year", sorted(signals.cutoff.unique(), reverse=True))
-    method = right_control.selectbox("Ranking indicator", list(LABELS), format_func=LABELS.get)
+    methods = [method for method in LABELS if method in signals and signals[method].notna().any()]
+    method = right_control.selectbox("Ranking indicator", methods, index=methods.index("relative_growth"), format_func=LABELS.get)
     selected = signals[signals.cutoff == cutoff].copy()
     eligible = selected[selected.eligible].sort_values([method, "topic_id"], ascending=[False, True])
     st.caption(f"{len(eligible)} eligible topics · Two full windows of history before the cutoff · At least "
@@ -364,17 +372,20 @@ with rankings:
             components = pd.DataFrame({"Indicator": [LABELS[x] for x in parts],
                                        "Value": [readable(selected[selected.topic_id == details], x).iloc[0] for x in parts],
                                        "Percentile": [row[f"{x}_percentile"] for x in parts]})
-            components["Contribution to score"] = components.Percentile / 3
-            st.metric("Composite score", f"{row.composite:.1f} / 100")
+            st.metric("Relative-growth percentile", f"{row.relative_growth_percentile:.1f} / 100")
             st.dataframe(components, hide_index=True, width="stretch")
-            st.caption("Each component has equal weight. Correlated components agreeing is not independent confirmation.")
+            st.caption("The primary ranking uses relative growth. Growth and relative growth have identical ordering.")
+            with st.expander("Exploratory and legacy score comparisons"):
+                st.write(f"Legacy composite: {row.composite:.1f}/100 (two growth components plus acceleration).")
+                if "composite_candidate" in row and pd.notna(row.composite_candidate):
+                    st.write(f"Exploratory 50/50 relative-growth–acceleration score: {row.composite_candidate:.1f}/100.")
         correlations = eligible[["growth", "relative_growth", "acceleration", "composite"]].corr(method="spearman")
         with st.expander("How much do the rankings agree?"):
             chart(px.imshow(correlations.rename(index=LABELS, columns=LABELS), zmin=-1, zmax=1,
                             color_continuous_scale="BrBG", text_auto=".2f", aspect="auto"))
     with st.expander("All topics, including eligibility explanations"):
         table = selected[["topic_name", "eligible", "reason", "recent_count"]].copy()
-        for column in ("growth", "relative_growth", "acceleration", "composite"):
+        for column in (m for m in ("growth", "relative_growth", "acceleration", "composite", "composite_candidate") if m in selected):
             table[LABELS[column]] = readable(selected, column)
         st.dataframe(table.rename(columns={"topic_name": "Topic", "eligible": "Eligible", "reason": "Why not eligible",
                                            "recent_count": "Papers, last 3 years"}),
@@ -390,14 +401,15 @@ with network_tab:
           "connecting topics grow faster — the third question of our proposal. Each sentence below is computed "
           "from the data.")
     if not network:
-        st.info("This published dataset has no topic network yet. Run the pipeline again to compute it.")
+        st.info(network_error or "This published dataset has no topic network yet. Run the pipeline again to compute it.")
     else:
         layer = st.radio("Link two topics when…", list(LAYER_LABELS), horizontal=True,
                          format_func={"co_assignment": "OpenAlex assigns both to the same paper",
                                       "citation": "papers of one cite papers of the other"}.get)
         layer_phrase = ("Topics are linked when OpenAlex assigns them to the same paper." if layer == "co_assignment"
                         else "Topics are linked when papers of one cite papers of the other.")
-        corpus = ("a random sample of works" if manifest.get("collection_mode") == "local_random_sample"
+        corpus = ("a seeded sample within each publication year" if manifest.get("metadata_selection") == "random" else
+                  "a random sample of works" if manifest.get("collection_mode") == "local_random_sample"
                   else "the bounded metadata corpus")
         st.caption(f"Links come from {corpus} ({manifest.get('metadata_records', 0):,} works), so this is not the "
                    "complete graph; link strengths depend on the sample size. Citations count only references whose "
@@ -425,7 +437,7 @@ with network_tab:
         else:
             st.markdown(step["body"] + " Each dot is a topic (size = recent papers), colour = community, "
                         "lines = the strongest links. Hover a dot for its name.")
-            if "community_ari" in nodes:
+            if "community_ari" in nodes and "stability_method" in nodes and nodes.stability_method.eq("work_resampling").all():
                 stable = story.stability_step(nodes.community_ari.iloc[0], nodes.community_stability)
                 (st.warning if stable["level"] == "unstable" else st.markdown)(stable["text"])
             with st.expander("How are the communities found and named?"):
@@ -563,7 +575,7 @@ with network_tab:
                                  width="medium", help="Share of the topic's links that go to each community"),
                              "Growth vs field": st.column_config.NumberColumn(
                                  format="%.2f×", width="small",
-                                 help="How many times faster than the field it grew in the last three years")})
+                                 help="Topic growth factor divided by field growth factor over the comparison windows")})
             st.caption("Community codes match the map legend above.")
         with st.expander("Explore the neighbours of any topic"):
             options = nodes.sort_values("topic_name").index.tolist()
@@ -599,10 +611,16 @@ with network_tab:
         metric_choice = st.radio("Network measure to test",
                                  [m for m in METRIC_LABELS if layer == "co_assignment" or m != "external_share"],
                                  format_func=METRIC_LABELS.get, horizontal=True)
-        history_table = network_history(manifest["dataset_id"], manifest["fingerprint"]) if not DEMO else \
-            frames.get("gold_network_history")
+        history_error = None
+        try:
+            history_table = network_history(manifest["dataset_id"], manifest["fingerprint"], manifest.get("tables")) if not DEMO else \
+                frames.get("gold_network_history")
+        except Exception:
+            history_table, history_error = None, "Network history could not be loaded. Check warehouse permissions/availability and refresh."
+            st.error(history_error)
         if history_table is None or history_table.empty:
-            st.info("This release has no per-topic history yet; rerun the pipeline to see the comparison by thirds.")
+            if not history_error:
+                st.info("This release has no per-topic history yet; rerun the pipeline to see the comparison by thirds.")
         else:
             split = story.thirds(history_table, metric_choice, METRIC_LABELS[metric_choice], layer)
             st.markdown(story.thirds_step(split))
@@ -646,7 +664,15 @@ with evidence:
           "top-scored topics gained share in the next two years. <b>Spearman</b> near 1 means the ranking matched what "
           "happened; near 0 means no relation. Current publication volume is a simple baseline to beat.")
     threshold = st.select_slider("Minimum recent publication count", options=sorted(evaluation.threshold.unique()), value=100)
-    ev = evaluation[evaluation.threshold == threshold].copy()
+    ev = primary_evaluation(evaluation)
+    if "evaluation_set" in evaluation and evaluation.evaluation_set.eq("horizon_sensitivity").any():
+        experiment = st.radio("Evaluation period", ["Primary comparison", "Outcome-horizon sensitivity"], horizontal=True)
+        if experiment == "Outcome-horizon sensitivity":
+            sensitivity = evaluation[evaluation.evaluation_set == "horizon_sensitivity"]
+            horizon = st.selectbox("Outcome horizon (years)", sorted(sensitivity.horizon.unique()))
+            ev = sensitivity[sensitivity.horizon == horizon].copy()
+            st.caption("Horizons use the same feasible cutoffs. These comparisons were predefined, not selected for performance.")
+    ev = ev[ev.threshold == threshold].copy()
     ev["Indicator"] = ev.method.map(LABELS)
     metric = st.radio("Evaluation measure", ["Spearman correlation", "Top-ten overlap"], horizontal=True)
     column = "spearman" if metric == "Spearman correlation" else "top_k_overlap"
@@ -656,8 +682,11 @@ with evidence:
     evaluation_chart.update_xaxes(dtick=1, tickformat="d")
     evaluation_chart.update_yaxes(range=[-1, 1] if column == "spearman" else [0, 1])
     chart(evaluation_chart)
-    st.caption("The final cutoff is held out from methodological changes. Overlapping outcome windows are not independent tests. "
+    st.caption("All inspected cutoffs are retrospective comparisons. Overlapping outcome windows are not independent tests. "
                "When fewer than ten topics qualify, overlap uses the available number k.")
+    if "random_overlap_lower" in ev:
+        st.caption("Random-overlap lower/upper columns give the central 95% range for uniformly selecting k topics; "
+                   "this is a reference distribution, not a confidence interval for the method.")
     with st.expander("All numbers"):
         st.dataframe(ev.drop(columns=["dataset_id"], errors="ignore"), hide_index=True, width="stretch")
     st.markdown("""**Definitions**
@@ -665,7 +694,7 @@ with evidence:
 - Publication growth compares the latest three-year total with the preceding three-year total, using a log ratio and one-publication smoothing.
 - Relative growth subtracts the growth of the complete selected field.
 - Acceleration compares the slopes of annual log counts in those two windows.
-- The composite averages the three percentile ranks among eligible topics.
+- Relative growth is the primary ranking. The legacy composite duplicates the growth ordering; the exploratory candidate averages relative-growth and acceleration percentiles equally.
 - Historical outcomes compare publication share in the next two years with the final two observed years.
 
 **Interpretation limits**

@@ -14,9 +14,16 @@ from pathlib import Path
 
 import pandas as pd
 
-from research_trends.analysis import all_indicators, analytic_fingerprint, evaluate, validate_panel
+from research_trends.analysis import (
+    EVALUATION_VERSION,
+    SCORING_VERSION,
+    all_indicators,
+    analytic_fingerprint,
+    evaluate,
+    validate_panel,
+)
 from research_trends.config import ProjectConfig
-from research_trends.network import network_outputs, pair_counts, works_from_records
+from research_trends.network import network_outputs, pair_counts, sampled_pair_counts, works_from_records
 from research_trends.openalex import OpenAlexClient, acquire_panel, utc_now
 from research_trends.storage import FileStore
 
@@ -76,7 +83,8 @@ def build(root: str | Path, config: ProjectConfig, *, dataset: str = "local-open
     frames = {"gold_topic_year": panel, "gold_indicators": all_indicators(panel, config),
               "gold_evaluation": evaluate(panel, config), "dim_topics": topics,
               "gold_reconciliation": pd.DataFrame(columns=["topic_id", "year", "n", "count", "difference"])}
-    frames.update(network_outputs(pair_counts(works), names, panel, config))
+    pairs = pair_counts(works)
+    frames.update(network_outputs(pairs, names, panel, config, sampled_pairs=sampled_pair_counts(works)))
     fingerprint = analytic_fingerprint(frames)
     frames["works"] = works
     out = root / dataset / "gold"
@@ -84,6 +92,8 @@ def build(root: str | Path, config: ProjectConfig, *, dataset: str = "local-open
     for name, frame in frames.items():
         frame.to_parquet(out / f"{name}.parquet", index=False)
     manifest = {"dataset_id": dataset, "fingerprint": fingerprint, "source_completed_at": panel_data["completed_at"],
+                "scoring_version": SCORING_VERSION, "evaluation_version": EVALUATION_VERSION,
+                "network_quality": {"future_citations_excluded": pairs.attrs["future_citations_excluded"]},
                 "built_at": utc_now(), "panel_topics": int(panel.topic_id.nunique()), "panel_works": int(panel.n.sum()),
                 "metadata_records": len(works), "collection_mode": "local_random_sample",
                 "selection": f"OpenAlex random sample, {per_year} works per year, seed {seed}",

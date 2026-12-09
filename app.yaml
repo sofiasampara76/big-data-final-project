@@ -1,0 +1,8 @@
+command: [uv, run, --frozen, --no-dev, streamlit, run, app.py, --server.address, 0.0.0.0]
+env:
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: sql-warehouse
+  - name: RESEARCH_CATALOG
+    value: workspace
+  - name: RESEARCH_SCHEMA
+    value: default

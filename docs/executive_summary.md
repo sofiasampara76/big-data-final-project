@@ -1,15 +1,26 @@
-# Executive summary
+# Scientific Research Landscape Explorer — executive summary
 
-Team Synevir's Scientific Research Landscape Explorer studies publication attention across Artificial Intelligence and Computer Vision topics, 2015–2025. It exposes publication growth, field-relative growth, and acceleration, and evaluates their association with subsequent publication-share growth. These indicators describe research attention, rather than scientific quality or importance.
+The project examines publication attention across Artificial Intelligence and Computer Vision, 2015–2025.
+Release `synevir-release-20261209` contains a complete panel of **101 topics**, **1,111 topic-year observations**,
+and **1,994,697 qualifying publications**, plus **100,000 retained metadata records.
+Metadata was selected randomly within each year using seed 42 under annual quotas. Population trends use the independent aggregate panel.
 
-The implemented system runs in the team's Databricks workspace. OpenAlex supplies a frozen complete panel of **101 topics, 1,111 topic-year observations, and 1,991,379 qualifying publications**. A separate **100,000-record bounded metadata corpus** supports normalization, publication examples, known author/institution counts, and reference edges. Annual caps make that extract nonrepresentative, so its yearly totals never determine trends or evaluation outcomes. No permanent local dataset is needed.
+Relative growth is the primary topic ranking. Absolute and relative growth have identical ordering under the shared
+field denominator; the original composite duplicates that ordering and is retained as a legacy comparison. A predefined
+50/50 relative-growth–acceleration score is exploratory. Scores describe attention, not scientific importance.
 
-The seven-stage job acquires or reuses a scope-checked panel, collects metadata with durable checkpoints, normalizes it using Spark, writes Delta results, validates the release, and publishes it for a hosted Streamlit explorer. The integrated run completed all stages. All 100,000 metadata records were retained; 10,307 lack a DOI and 14 lack a title, recorded as quality flags. Failed or incomplete runs cannot replace the published release. The original local collector's checkpoint bug is also repaired: its cursor now advances only after buffered records are durably saved.
+For historical cutoffs 2020–2023 at the 100-publication threshold, the mean Spearman association with subsequent two-year
+share growth was **0.788** for relative growth, **0.413** for publication volume, and **0.582** for the
+exploratory candidate. Per-cutoff results and top-ten overlap are reported separately: overall ordering and identification
+of extreme winners are distinct tasks. Horizons 1/2/3 are compared on common cutoffs without selecting a favorable horizon.
 
-Qualifying publication counts increased from **108,241 in 2015 to 345,447 in 2025**. For historical cutoffs 2020–2023 with a two-year outcome horizon, publication growth had a descriptive mean Spearman correlation of **0.784** with subsequent share growth, compared with **0.413** for current publication volume and **0.757** for the composite. At the 2023 holdout cutoff, however, growth's top-ten overlap was **0.10**, while the composite achieved **0.30**. Overall correlation and agreement at the top of a ranking answer different questions; neither establishes reliability outside this scope.
+The metadata corpus supplies co-assignment and partial citation networks, consensus Louvain communities, participation,
+betweenness, and historical associations after accounting for growth. Communities and stability are recomputed from this
+release. Whole-work resampling, citation
+chronology checks, tie-preserving comparisons, and explicit unavailable estimates support interpretation.
 
-A mathematical limitation is explicit: subtracting the same field-growth constant from every topic leaves their ordering unchanged. Absolute and relative growth therefore duplicate one ordering in the predefined composite. Acceleration showed weak or negative rank correlation in this evaluation. The product exposes these results instead of treating a composite score as independent evidence.
-
-The explorer supports topic comparisons, count/share views, cutoff-specific rankings, component explanations, sensitivity checks, provenance, and CSV downloads. Documentation, locked dependencies, regression tests, compatibility views, and a successful cloud run support reproducibility. Current classifications and indexing are applied retrospectively; the project does not reconstruct historical OpenAlex snapshots. The metadata extract and reference graph are incomplete. Network visualization and classification models remain optional extensions.
-
-See the [analysis report](analysis_report.md), [architecture](architecture.md), [product guide](product_guide.md), and [verified cloud run](cloud_run.md) for evidence and instructions. Data is OpenAlex CC0. The repository retains its MIT license and discloses AI assistance in the README.
+The explorer provides five views: findings, topic comparisons, indicators, networks, and methodology. Databricks retains
+raw inputs and versioned Delta tables; the app verifies published table contracts and uses one dataset ID across views.
+The repository contains code, tests, configuration and generated documentation. Source coverage, annual stratification,
+incomplete citations and overlapping retrospective outcomes limit generalization. See [the analysis report](analysis_report.md)
+and [cloud-run evidence](cloud_run.md) for measurements, validation, and provenance.

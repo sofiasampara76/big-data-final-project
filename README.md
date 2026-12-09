@@ -15,6 +15,12 @@ The canonical settings are in [`config/config.yaml`](config/config.yaml). Core s
 
 ## Databricks deployment
 
+Review fixes on this branch use [the frozen evaluation protocol](docs/evaluation_protocol.md): relative growth
+is the primary ranking, the original composite is legacy, and the 50/50 candidate is exploratory. Release
+`synevir-release-20261209` is published and deployed: 101 topics, 1,111 topic-year rows, 1,994,697 population
+publications and 100,000 metadata records. [Cloud evidence](docs/cloud_run.md) and the regenerated
+[analysis report](docs/analysis_report.md) identify the dataset and measurements.
+
 The normal pipeline stores datasets, checkpoints, logs, and results in Databricks. No permanent local data storage is required.
 
 Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), the [Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install), and access to the shared workspace.
@@ -25,14 +31,19 @@ databricks auth login --host https://dbc-ba2c09c8-8774.cloud.databricks.com --pr
 databricks bundle validate --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
 databricks bundle deploy --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
 databricks bundle run research_pipeline --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
-databricks bundle run explorer --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
+databricks apps deploy research-landscape-synevir --git-branch feature/scoring-graph-fixes --profile research-trends
 ```
 
-The job runs `bootstrap → ingest_panel → ingest_works → normalize → analyze → validate → publish`. It reuses the verified `synevir-20261207` panel when its population definition matches. For a different workspace or a new population snapshot, override `panel_source_dataset` with an empty value. Every new run gets a new dataset ID by default. Use the same ID only to resume an unpublished run:
+The job runs `bootstrap → ingest_panel → ingest_works → normalize → analyze → validate → publish`. It acquires a fresh annual panel by default. To reuse a retained panel explicitly, set `panel_source_dataset`; population definitions must match. Cloud metadata is selected randomly within each year using seed 42 and durable page checkpoints. Every new run gets a new dataset ID by default. Use the same ID only to resume an unpublished run:
 
 ```powershell
 databricks bundle run research_pipeline --profile research-trends --var warehouse_id=3d8c7f41b04e5c53 --params dataset_id=your-unpublished-dataset
 ```
+
+To repair a failed task after deployment, pass the original `dataset_id` explicitly in the repair's job parameters
+and rerun only the failed task. The job's default dataset name can otherwise resolve differently during repair.
+If publication fails with MANAGE on a teammate-owned graph table, use the included app read views; publication
+grants SELECT on those owned views while preserving the shared tables and their ownership.
 
 Create the `research-trends` secret scope and save a verified OpenAlex key as `openalex-api-key`. The pipeline retrieves it through `dbutils.secrets`; the explorer never needs this key. Never put keys in source files, notebooks, job parameters, PRs, or logs. On the configured development computer, `scripts/configure_secret.py` provides an interactive masked prompt. Elsewhere use Databricks secret-management tools.
 
@@ -46,11 +57,17 @@ Create the `research-trends` secret scope and save a verified OpenAlex key as `o
 
 The prefix isolates this project from other work in the shared schema. [`docs/data_contract.md`](docs/data_contract.md) lists public interfaces. App reads are pinned to a published dataset ID; failed or partial runs do not replace the displayed dataset. Published datasets are immutable.
 
-The app uses the committed `pyproject.toml`/`uv.lock` with Python 3.12. The bundle excludes the local `requirements.txt` export so Databricks Apps does not choose its older pip-based environment. Update dependencies through `uv`, regenerate the lock/export, and redeploy.
+The explorer deploys directly from the public GitHub repository and `feature/scoring-graph-fixes`. Commit and push app changes before deploying. The `databricks apps deploy ... --git-branch ...` command above or the app Overview page's **Deploy → From Git** pulls the selected branch and records its resolved commit. To deploy an exact revision, use `databricks apps deploy research-landscape-synevir --git-commit <sha> --profile research-trends`.
+
+The root `app.yaml` defines the Streamlit command and `workspace.default` data location for UI/API deployments. For another catalog/schema, update these environment values as well as the bundle variables. The app uses `pyproject.toml`, `uv.lock`, and `.python-version` for the Python 3.12 environment. The optional pip export is named `requirements-local.txt` so Apps selects the locked uv environment. Update dependencies through `uv`, regenerate that export if needed, then commit, push and deploy.
+
+Deployments are manual: GitHub auto-deploy on push requires a private repository, whereas this repository is public. See [Databricks Git deployment](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy). The bundle manages the notebook job; the existing Git-backed app is managed through Databricks Apps and deployed with the explicit `apps deploy` command. This avoids the current API restriction on setting a manual `git_source` during bundle app updates. The app was unbound from bundle state without deleting or recreating it; its service-principal client ID is the bundle's `app_principal` variable. Notebook job files continue to synchronize through the bundle; app deployment does not start acquisition or change the published dataset. After the team's PR chain is merged, deploy the agreed shared branch instead.
+
+These commands target the team's existing workspace and app. If provisioning a separate workspace, create a Git-backed app first, add the `sql-warehouse` resource with CAN_USE, and set `app_principal` to its service-principal client ID before running the pipeline. App users need CAN_USE; the repository link alone does not grant app access.
 
 ## Analysis
 
-The latest three publication years are compared with the preceding three years. Indicators measure log publication growth, growth relative to the field, and acceleration in annual log counts. Rankings require complete history and at least 100 recent publications. The composite averages the three percentile ranks with equal weights.
+The latest three publication years are compared with the preceding three years. Indicators measure log publication growth, growth relative to the field, and acceleration in annual log counts. Rankings require complete history and at least 100 recent publications. Relative growth is primary. The original three-percentile composite is retained as legacy because it duplicates the growth ordering; a 50/50 relative-growth–acceleration candidate is exploratory.
 
 A topic network from the metadata corpus links topics that share works (co-assignment) or cite each other. Louvain communities, the participation coefficient, betweenness, and the share of links outside the field describe whether a topic sits inside one research community or across boundaries. A historical check rebuilds the network at each cutoff and compares these positions with later share change, with and without accounting for growth.
 

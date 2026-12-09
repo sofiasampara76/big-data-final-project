@@ -17,6 +17,7 @@ published up to the cutoff year only.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from hashlib import sha256
 
 import networkx as nx
 import numpy as np
@@ -75,23 +76,44 @@ def pair_counts(works: pd.DataFrame) -> pd.DataFrame:
     Co-assignment pairs are unordered (``source < target``). Citation pairs are directed
     from the citing topic to the cited topic. Pairs within one topic are excluded.
     """
-    rows = []
+    rows, future_citations = [], 0
     for work in works.itertuples(index=False):
         topics = sorted(set(work.topic_ids))
         for i, a in enumerate(topics):
             for b in topics[i + 1:]:
                 rows.append(("co_assignment", a, b, int(work.year)))
-    primary = dict(zip(works.work_id, works.topic_id, strict=True))
+    primary = {w.work_id: (w.topic_id, int(w.year)) for w in works.itertuples(index=False)}
     for work in works.itertuples(index=False):
         for cited in set(work.referenced_works):
             target = primary.get(cited)
-            if target and target != work.topic_id:
-                rows.append(("citation", work.topic_id, target, int(work.year)))
+            if target and target[0] != work.topic_id:
+                if target[1] > int(work.year):
+                    future_citations += 1
+                else:
+                    rows.append(("citation", work.topic_id, target[0], int(work.year)))
     if not rows:
-        return pd.DataFrame(columns=PAIR_COLUMNS)
-    pairs = pd.DataFrame(rows, columns=PAIR_COLUMNS[:-1])
-    return (pairs.groupby(PAIR_COLUMNS[:-1]).size().rename("works").reset_index()
-            .sort_values(PAIR_COLUMNS[:-1]).reset_index(drop=True))
+        pairs = pd.DataFrame(columns=PAIR_COLUMNS)
+    else:
+        pairs = pd.DataFrame(rows, columns=PAIR_COLUMNS[:-1])
+        pairs = (pairs.groupby(PAIR_COLUMNS[:-1]).size().rename("works").reset_index()
+                 .sort_values(PAIR_COLUMNS[:-1]).reset_index(drop=True))
+    pairs.attrs["future_citations_excluded"] = future_citations
+    return pairs
+
+
+def sampled_pair_counts(works: pd.DataFrame, samples: int = 20, seed: int = 0) -> pd.DataFrame:
+    """Retain whole works with probability 1/2; citation endpoints must both survive.
+
+    The SHA-256 rule matches the native Spark implementation and is independent of row order.
+    Zero-edge samples are represented by the explicit sample count passed to stability.
+    """
+    frames = []
+    for sample in range(samples):
+        keep = works.work_id.map(lambda w, sample=sample: sha256(f"{seed}:{sample}:{w}".encode()).digest()[-1] % 2 == 0)
+        pairs = pair_counts(works.loc[keep])
+        pairs = pairs.groupby(["layer", "source", "target"], as_index=False).works.sum()
+        frames.append(pairs.assign(year=0, sample_id=sample))
+    return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=[*PAIR_COLUMNS, "sample_id"])
 
 
 def edges(pairs: pd.DataFrame, layer: str, max_year: int | None = None, directed: bool = False) -> pd.DataFrame:
@@ -119,7 +141,7 @@ def _louvain(graph: nx.Graph, seed: int) -> list[set]:
 def _communities(graph: nx.Graph, runs: int = CONSENSUS_RUNS) -> dict[str, int]:
     """Consensus Louvain communities.
 
-    A single Louvain run depends on its random seed (on the real data, agreement between seeds drops to ARI 0.64).
+    A single Louvain run depends on its random seed.
     Following Lancichinetti & Fortunato (2012), Louvain runs with ``runs`` seeds, topics are linked by the share of
     runs that put them together, links below one half are dropped, and Louvain on that consensus graph gives the
     final, seed-robust grouping.
@@ -144,22 +166,15 @@ def _communities(graph: nx.Graph, runs: int = CONSENSUS_RUNS) -> dict[str, int]:
 
 
 def community_stability(pairs: pd.DataFrame, scope: Iterable[str], layer: str, communities: pd.Series,
-                        samples: int = 20, seed: int = 0) -> pd.DataFrame:
-    """How reproducible each topic's community is when half of the linking works are dropped at random.
-
-    Each sample keeps every work behind a link with probability one half (binomial thinning of link counts), reruns
-    the consensus communities, and records, for each topic, the share of its original community mates that stay with
-    it. ``stability`` averages that share; ``ari`` is the adjusted Rand index of each sample with the original grouping.
-    """
+                        samples: int = 20, *, sampled_pairs: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Compare communities with whole-work resamples. Aggregated edges alone cannot support this check."""
     scope = sorted(set(scope))
-    links = edges(pairs, layer)
-    links = links[links.source.isin(scope) & links.target.isin(scope)]
-    rng = np.random.default_rng(seed)
     original = communities.reindex(scope)
     kept = {topic: [] for topic in scope}
     scores = []
-    for _ in range(samples):
-        thinned = links.assign(weight=rng.binomial(links.weight.round().astype(int).to_numpy(), 0.5))
+    for sample in range(samples) if sampled_pairs is not None else ():
+        thinned = edges(sampled_pairs[sampled_pairs.sample_id == sample], layer)
+        thinned = thinned[thinned.source.isin(scope) & thinned.target.isin(scope)]
         graph = nx.Graph()
         graph.add_nodes_from(scope)
         graph.add_weighted_edges_from(thinned[thinned.weight > 0].itertuples(index=False, name=None))
@@ -171,7 +186,8 @@ def community_stability(pairs: pd.DataFrame, scope: Iterable[str], layer: str, c
                 kept[topic].append(float((found[mates] == found[topic]).mean()))
     return pd.DataFrame({"topic_id": scope,
                          "stability": [float(np.mean(kept[t])) if kept[t] else np.nan for t in scope],
-                         "ari": float(np.mean(scores))})
+                         "ari": float(np.mean(scores)) if scores else np.nan,
+                         "stability_method": "work_resampling" if sampled_pairs is not None else "not_computed"})
 
 
 def _ari(a: pd.Series, b: pd.Series) -> float:
@@ -233,7 +249,9 @@ def node_metrics(pairs: pd.DataFrame, scope: Iterable[str], layer: str,
 
 
 def _partial(r_xy: float, r_xz: float, r_yz: float) -> float:
-    denominator = np.sqrt((1 - r_xz ** 2) * (1 - r_yz ** 2))
+    if not np.isfinite([r_xy, r_xz, r_yz]).all():
+        return np.nan
+    denominator = np.sqrt(max(0, (1 - r_xz ** 2) * (1 - r_yz ** 2)))
     return float((r_xy - r_xz * r_yz) / denominator) if denominator > 1e-12 else np.nan
 
 
@@ -277,19 +295,21 @@ def network_evaluation(pairs: pd.DataFrame, panel: pd.DataFrame, config: Project
                 rows.append({"cutoff": cutoff, "layer": layer, "metric": metric, "topics": len(data),
                              "spearman_outcome": r_outcome, "spearman_growth": r_growth,
                              "partial_given_growth": partial,
+                             "partial_status": "ok" if np.isfinite(partial) else "unavailable",
                              "linked_topics": int((metrics.field_degree > 0).sum()),
                              "status": "ok" if usable else "insufficient_links"})
     return pd.DataFrame(rows)
 
 
 def network_outputs(pairs: pd.DataFrame, names: pd.DataFrame, panel: pd.DataFrame,
-                    config: ProjectConfig) -> dict[str, pd.DataFrame]:
+                    config: ProjectConfig, *, sampled_pairs: pd.DataFrame | None = None) -> dict[str, pd.DataFrame]:
     """Gold tables for the explorer: annual pairs, full-period node metrics, and evaluation."""
     scope = sorted(panel.topic_id.unique())
     frames = []
     for layer in LAYERS:
         layer_nodes = node_metrics(pairs, scope, layer)
-        stability = community_stability(pairs, scope, layer, layer_nodes.set_index("topic_id").community)
+        stability = community_stability(pairs, scope, layer, layer_nodes.set_index("topic_id").community,
+                                        sampled_pairs=sampled_pairs)
         frames.append(layer_nodes.merge(stability.rename(columns={"stability": "community_stability",
                                                                   "ari": "community_ari"}), on="topic_id"))
     nodes = pd.concat(frames, ignore_index=True)

@@ -16,6 +16,12 @@ suffixes (for example, `W123...` or `T456...`), not full API URLs.
 - Every cloud output carries `dataset_id`; include it in the key when reading
   historical physical tables. Public compatibility views show only the latest
   validated, published dataset.
+- The app reads graph tables through `research_trends_app_gold_topic_pairs`,
+  `research_trends_app_gold_network_nodes`, `research_trends_app_gold_network_evaluation`,
+  and `research_trends_app_gold_network_history`. These owner-rights views expose
+  all published dataset IDs; each app query filters its pinned ID. Shared physical
+  graph tables retain their original ownership, and the app needs SELECT only on
+  the corresponding views.
 - Population counts come from the complete annual panel. The bounded metadata
   corpus is separate and must not supply population trends or denominators.
 - Missing source values remain null; do not silently replace unknown values
@@ -134,6 +140,23 @@ not use information unavailable at their cutoff; present-day cumulative
 If a schema change affects a column's name, type, grain, key, or meaning, update
 this document and notify downstream owners in the same pull request. Additive
 nullable columns are compatible when consumers can ignore unknown columns.
+
+## Review-fix analytical versions
+
+For `relative-growth-v2`, `gold_indicators.rank` orders eligible topics by `relative_growth`, then topic ID.
+Older releases retain their original composite rank. `primary_method` and `scoring_version` identify the new
+definition. The existing `composite` remains the legacy three-percentile mean. `composite_candidate` adds the
+exploratory 50/50 relative-growth–acceleration percentile mean and appears as an additional `topic_scores`
+indicator. Null candidate values in older partitions do not receive ranks.
+
+`gold_evaluation` adds `horizon`, `evaluation_set`, `evaluation_version`, `latest_cutoff`,
+`random_overlap_lower` and `random_overlap_upper`. Consumers must select `evaluation_set='primary'`
+for headline summaries; sensitivity rows compare horizons on common cutoffs. `holdout` is retained for
+compatibility but false in new results. The random bounds describe uniform selection, not method uncertainty.
+
+New network nodes include `stability_method`: `work_resampling` or `not_computed`. Unavailable stability is null.
+`gold_network_evaluation.partial_status` distinguishes an available partial correlation from an unavailable one.
+See [the protocol](evaluation_protocol.md) for rules and the transition to a fresh dataset ID.
 
 ## Topic network tables
 

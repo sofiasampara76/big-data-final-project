@@ -28,7 +28,7 @@ deprecated legacy `per_page=200`.
 ## Collection approach
 
 The initial development sample uses **filtered API extraction**: the selected
-AI and computer-vision topic IDs, publication years 2015–2025, and a
+AI and computer-vision topic IDs, publication years 2015вЂ“2025, and a
 deterministic per-year cap. This lets all team members start from the same
 small fixture without downloading an entire discipline.
 
@@ -51,3 +51,9 @@ as features in historical backtests.
 - [OpenAlex API authentication and limits](https://help.openalex.org/api/authentication/)
 - [OpenAlex API paging](https://help.openalex.org/api/paging/)
 - [OpenAlex data snapshot](https://help.openalex.org/access/snapshot/)
+
+## Seeded cloud metadata selection
+
+The production configuration uses `metadata_selection: random` and `sampling_seed: 42`. Each year requests its annual quota using `sample`, `seed`, and basic `page` pagination, with 100 records per page and no sort/cursor combination. Every quota is below the supported 10,000-record sampling limit. Data batches and checksummed commit markers are retained before advancing the next page. Source IDs must be unique within a year; inconsistent responses stop acquisition. The complete panel still comes from independent aggregates.
+
+Reference: [OpenAlex query limits and sampling](https://help.openalex.org/api/llm-quick-reference/).

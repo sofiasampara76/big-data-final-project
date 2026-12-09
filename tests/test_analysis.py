@@ -4,7 +4,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from research_trends.analysis import analytic_fingerprint, evaluate, indicators, validate_panel
+from research_trends.analysis import (
+    analytic_fingerprint,
+    evaluate,
+    indicators,
+    latest_topic_summaries,
+    validate_panel,
+)
 from research_trends.config import ProjectConfig
 from research_trends.demo import demo_data
 
@@ -35,6 +41,19 @@ def test_relative_growth_separates_field_expansion():
     assert (result.growth > 0).all()
     # One-publication smoothing makes the otherwise exact zero slightly negative.
     assert np.allclose(result.relative_growth, 0, atol=.002)
+
+
+def test_growth_and_relative_growth_have_identical_rank_order(panel):
+    result = indicators(panel, ProjectConfig(), 2025)
+    eligible = result[result.eligible]
+    growth_order = eligible.sort_values(
+        ["growth", "topic_id"], ascending=[False, True]
+    ).topic_id.tolist()
+    relative_order = eligible.sort_values(
+        ["relative_growth", "topic_id"], ascending=[False, True]
+    ).topic_id.tolist()
+
+    assert growth_order == relative_order
 
 
 def test_small_topic_visible_but_not_ranked(panel):
@@ -71,6 +90,59 @@ def test_rank_ties_are_deterministic(panel):
     pd.testing.assert_frame_equal(result, shuffled)
 
 
+def test_growth_stability_ranks_even_and_variable_series(panel):
+    stable_topic = "T90001"
+    variable_topic = "T90002"
+    recent_paths = {
+        stable_topic: [100, 100, 100],
+        variable_topic: [50, 200, 50],
+    }
+    for topic_id, counts in recent_paths.items():
+        mask = (panel.topic_id == topic_id) & panel.year.isin([2023, 2024, 2025])
+        panel.loc[mask, "n"] = counts
+    panel["field_n"] = panel.groupby("year").n.transform("sum")
+
+    signals = indicators(panel, ProjectConfig(), 2025)
+    summaries = latest_topic_summaries(signals)
+    stable_variability = signals.loc[
+        signals.topic_id == stable_topic, "growth_variability"
+    ].item()
+    variable_variability = signals.loc[
+        signals.topic_id == variable_topic, "growth_variability"
+    ].item()
+
+    assert stable_variability == 0
+    assert variable_variability > stable_variability
+    assert stable_topic in summaries["stable"].topic_id.tolist()
+    assert variable_topic in summaries["volatile"].topic_id.tolist()
+
+
+def test_declining_summary_excludes_nonnegative_relative_growth():
+    signals = pd.DataFrame(
+        [
+            {
+                "cutoff": 2025,
+                "eligible": True,
+                "topic_id": topic_id,
+                "topic_name": topic_id,
+                "recent_count": 100,
+                "growth": growth,
+                "relative_growth": relative_growth,
+                "growth_variability": 0.1,
+                "share": 0.1,
+            }
+            for topic_id, growth, relative_growth in (
+                ("T1", -0.2, -0.1),
+                ("T2", 0.2, 0.0),
+                ("T3", 0.3, 0.1),
+            )
+        ]
+    )
+
+    declining = latest_topic_summaries(signals)["declining"]
+    assert declining.topic_id.tolist() == ["T1"]
+
+
 def test_early_cutoff_has_explanations(panel):
     result = indicators(panel, ProjectConfig(), 2017)
     assert not result.eligible.any()
@@ -79,9 +151,11 @@ def test_early_cutoff_has_explanations(panel):
 
 def test_evaluation_sensitivity_and_holdout(panel):
     result = evaluate(panel, ProjectConfig())
-    assert len(result) == 4 * 3 * 5
+    assert len(result[result.evaluation_set == "primary"]) == 4 * 3 * 6
     assert set(result.threshold) == {50, 100, 200}
-    assert set(result[result.holdout].cutoff) == {2023}
+    assert not result.holdout.any()
+    primary = result[result.evaluation_set == "primary"]
+    assert set(primary[primary.latest_cutoff].cutoff) == {2023}
     assert result.top_k_overlap.between(0, 1).all()
 
 

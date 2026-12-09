@@ -20,6 +20,8 @@ openalex:
   retry_backoff_seconds: 1
   collection_limit: 100000
   collection_mode: bounded
+  metadata_selection: random
+  sampling_seed: 42
   requests_per_second: 3.0
   request_budget_usd: 0.50
   batch_pages: 10

@@ -7,7 +7,14 @@ from pathlib import Path
 
 import pandas as pd
 
-from research_trends.analysis import all_indicators, analytic_fingerprint, evaluate, validate_panel
+from research_trends.analysis import (
+    EVALUATION_VERSION,
+    SCORING_VERSION,
+    all_indicators,
+    analytic_fingerprint,
+    evaluate,
+    validate_panel,
+)
 from research_trends.config import TABLE_PREFIX, VOLUME_NAME, ProjectConfig, dataset_id, identifier
 from research_trends.network import network_outputs
 from research_trends.openalex import utc_now
@@ -130,7 +137,7 @@ def frame_from_pandas(spark, frame: pd.DataFrame):
     return spark.createDataFrame(pd.DataFrame(records, columns=frame.columns), StructType(fields))
 
 
-def topic_pairs_frame(silver):
+def topic_pairs_frame(silver, partitions=()):
     """Annual topic-pair counts in Spark; same output as ``network.pair_counts``.
 
     Co-assignment pairs are unordered topics on one work. Citation pairs link the primary
@@ -138,19 +145,41 @@ def topic_pairs_frame(silver):
     """
     from pyspark.sql import functions as F
 
-    co = (silver.select("year", F.explode("topic_ids").alias("source"), "topic_ids", "work_id")
-          .select("work_id", "year", "source", F.explode("topic_ids").alias("target"))
+    co = (silver.select(*partitions, "year", F.explode("topic_ids").alias("source"), "topic_ids", "work_id")
+          .select(*partitions, "work_id", "year", "source", F.explode("topic_ids").alias("target"))
           .filter(F.col("source") < F.col("target")).distinct()
-          .groupBy("year", "source", "target").agg(F.count("*").alias("works"))
+          .groupBy(*partitions, "year", "source", "target").agg(F.count("*").alias("works"))
           .withColumn("layer", F.lit("co_assignment")))
-    cited = silver.select(F.col("work_id").alias("cited_id"), F.col("topic_id").alias("target"))
-    citation = (silver.select("work_id", "year", F.col("topic_id").alias("source"),
-                              F.explode("referenced_works").alias("cited_id")).distinct()
-                .join(cited, "cited_id").filter(F.col("source") != F.col("target"))
-                .groupBy("year", "source", "target").agg(F.count("*").alias("works"))
+    citation = (citation_links_frame(silver, partitions)
+                 .filter(F.col("cited_year") <= F.col("year"))
+                 .groupBy(*partitions, "year", "source", "target").agg(F.count("*").alias("works"))
                 .withColumn("layer", F.lit("citation")))
-    return co.unionByName(citation).select("layer", "source", "target", F.col("year").cast("long"),
+    return co.unionByName(citation).select(*partitions, "layer", "source", "target", F.col("year").cast("long"),
                                            F.col("works").cast("long"))
+
+
+def citation_links_frame(silver, partitions=()):
+    """Keep both endpoint years until chronology is checked and its exclusions counted."""
+    from pyspark.sql import functions as F
+
+    cited = silver.select(*partitions, F.col("work_id").alias("cited_id"), F.col("topic_id").alias("target"),
+                          F.col("year").alias("cited_year"))
+    return (silver.select(*partitions, "work_id", "year", F.col("topic_id").alias("source"),
+                          F.explode("referenced_works").alias("cited_id")).distinct()
+            .join(cited, [*partitions, "cited_id"]).filter(F.col("source") != F.col("target")))
+
+
+def sampled_topic_pairs_frame(silver, samples=20, seed=0):
+    """Whole-work half samples in Spark; only aggregated pair counts reach the driver."""
+    from pyspark.sql import functions as F
+
+    sample_ids = silver.sparkSession.range(samples).select(F.col("id").cast("int").alias("sample_id"))
+    works = silver.select("work_id", "year", "topic_id", "topic_ids", "referenced_works").crossJoin(sample_ids)
+    digest = F.sha2(F.concat_ws(":", F.lit(str(seed)), F.col("sample_id"), F.col("work_id")), 256)
+    works = works.filter(F.conv(F.substring(digest, -1, 1), 16, 10).cast("long") % 2 == 0)
+    return (topic_pairs_frame(works, partitions=("sample_id",))
+            .groupBy("sample_id", "layer", "source", "target").agg(F.sum("works").alias("works"))
+            .withColumn("year", F.lit(0).cast("long")))
 
 
 def topic_names_frame(silver):
@@ -167,13 +196,14 @@ def topic_names_frame(silver):
 
 class Pipeline:
     def __init__(self, spark, catalog: str, schema: str, run: str, config: ProjectConfig,
-                 *, app_principal: str = "", drift_note: str = ""):
+                 *, app_principal: str = "", drift_note: str = "", run_url: str = ""):
         self.spark, self.config, self.run = spark, config, dataset_id(run)
         self.namespace = f"{identifier(catalog)}.{identifier(schema)}"
         self.catalog, self.schema = catalog, schema
         self.volume = f"/Volumes/{catalog}/{schema}/{VOLUME_NAME}"
         self.store = FileStore(self.volume)
         self.app_principal, self.drift_note = app_principal, drift_note.strip()
+        self.run_url = run_url
 
     def table(self, name: str) -> str:
         return f"{self.namespace}.{identifier(TABLE_PREFIX + name)}"
@@ -193,7 +223,7 @@ class Pipeline:
         if "dataset_id" not in frame.columns:
             frame = frame.withColumn("dataset_id", F.lit(self.run))
         (frame.write.format("delta").mode("overwrite").partitionBy("dataset_id")
-         .option("replaceWhere", f"dataset_id = '{self.run}'").saveAsTable(self.table(name)))
+         .option("replaceWhere", f"dataset_id = '{self.run}'").option("mergeSchema", "true").saveAsTable(self.table(name)))
 
     def read(self, name: str):
         return self.spark.table(self.table(name)).where(f"dataset_id = '{self.run}'")
@@ -237,7 +267,8 @@ class Pipeline:
         if not panel_data.get("complete") or panel_data["config_fingerprint"] != self.config.fingerprint:
             raise ValueError("Missing or incompatible completed panel")
         panel = pd.DataFrame(panel_data["records"])
-        validate_panel(panel, self.config)
+        expected_topics = {t["id"].rsplit("/", 1)[-1] for t in panel_data["topics"]}
+        validate_panel(panel, self.config, expected_topics)
         topic_rows = [{"topic_id": t["id"].rsplit("/", 1)[-1], "topic_name": t["display_name"],
                        "description": t.get("description", ""), "subfield_name": t["subfield"]["display_name"],
                        "subfield_id": t["subfield"]["id"].rsplit("/", 1)[-1],
@@ -259,10 +290,13 @@ class Pipeline:
         reconciliation = expected.merge(counts, on=["topic_id", "year"], how="left").fillna({"count": 0})
         reconciliation["difference"] = reconciliation["count"].astype(int) - reconciliation.n
         self.write("gold_reconciliation", frame_from_pandas(self.spark, reconciliation))
+        outputs["gold_reconciliation"] = reconciliation
         # Pair aggregation runs in Spark; only the small topic-pair table reaches the driver.
         pairs = topic_pairs_frame(silver).toPandas()
         names = topic_names_frame(silver).toPandas()
-        network = network_outputs(pairs, names, panel, self.config)
+        sampled_pairs = sampled_topic_pairs_frame(silver).toPandas()
+        future_citations = citation_links_frame(silver).filter(F.col("cited_year") > F.col("year")).count()
+        network = network_outputs(pairs, names, panel, self.config, sampled_pairs=sampled_pairs)
         for name, frame in network.items():
             self.write(name, frame_from_pandas(self.spark, frame))
         outputs.update(network)
@@ -273,11 +307,18 @@ class Pipeline:
             code_hash.update(source.read_bytes())
         write_json(self.store, f"{self.run}/analysis_manifest.json", {
             "dataset_id": self.run, "fingerprint": fingerprint, "computed_at": utc_now(),
+            "fingerprint_version": "numeric-canonical-v2",
+            "scoring_version": SCORING_VERSION, "evaluation_version": EVALUATION_VERSION,
+            "network_quality": {"future_citations_excluded": int(future_citations)},
+            "pipeline_run_url": self.run_url,
+            "tables": {name: {"name": name, "rows": len(frame), "columns": sorted(frame.columns),
+                              "fingerprint": analytic_fingerprint({name: frame})} for name, frame in outputs.items()},
             "config": asdict(self.config), "panel_topics": panel.topic_id.nunique(),
             "panel_works": int(panel.n.sum()), "source_completed_at": panel_data["completed_at"],
             "case_count_differences": int((reconciliation.difference != 0).sum()),
             "coverage_exceeds_population": int((reconciliation.difference > 0).sum()),
             "metadata_records": int(counts['count'].sum()), "collection_mode": self.config.collection_mode,
+            "metadata_selection": self.config.metadata_selection, "sampling_seed": self.config.sampling_seed,
             "population_complete": self.config.collection_mode == "complete_cases", "code_fingerprint": code_hash.hexdigest()})
         return fingerprint
 
@@ -285,9 +326,19 @@ class Pipeline:
         quality = read_json(self.store, f"{self.run}/quality.json")
         manifest = read_json(self.store, f"{self.run}/analysis_manifest.json")
         works = read_json(self.store, f"{self.run}/works_manifest.json")
-        validate_panel(self.read("gold_topic_year").drop("dataset_id").toPandas(), self.config)
+        panel_data = read_json(self.store, f"{self.run}/panel/complete.json")
+        expected_topics = {t["id"].rsplit("/", 1)[-1] for t in panel_data["topics"]}
+        validate_panel(self.read("gold_topic_year").drop("dataset_id").toPandas(), self.config, expected_topics)
+        from research_trends.data_access import validate_table
+
+        frames = {}
+        for name, expected in manifest.get("tables", {}).items():
+            frame = self.read(name).toPandas()
+            validate_table(frame, self.run, expected)
+            frames[name] = frame[expected["columns"]]
         checks = {"complete_extraction": works["complete"] and not works["sample"],
                   "valid_records": quality["retained"] > 0 and quality["rejected"] == 0,
+                  "analytical_tables": bool(frames) and analytic_fingerprint(frames) == manifest["fingerprint"],
                   "unique_work_ids": self.read("silver_works").groupBy("work_id").count().filter("count > 1").count() == 0,
                   "reconciled_counts": ((manifest["coverage_exceeds_population"] == 0) if self.config.collection_mode == "bounded"
                                          else manifest["case_count_differences"] == 0) or bool(self.drift_note)}
@@ -307,9 +358,9 @@ class Pipeline:
             if existing[0].fingerprint != manifest["fingerprint"]:
                 raise ValueError("A published dataset ID cannot be replaced with different analytical results")
             return manifest
-        from research_trends.contracts import contract_views
+        from research_trends.contracts import app_graph_views, contract_views
 
-        views = contract_views(self.namespace)
+        views = {**contract_views(self.namespace), **app_graph_views(self.namespace)}
         for name, query in views.items():
             self.spark.sql(f"CREATE OR REPLACE VIEW {self.table(name)} AS {query}")
         if self.app_principal:
@@ -317,8 +368,7 @@ class Pipeline:
             # The existing Free Edition workspace catalog/default schema grant
             # USE to workspace principals. The owner of this project's tables
             # can grant SELECT without needing catalog-level grant authority.
-            for name in ("dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation", "gold_metadata_topic_year", "gold_topic_pairs", "gold_network_nodes",
-                         "gold_network_evaluation", "gold_network_history", "silver_works", *views):
+            for name in ("dataset_releases", "dim_topics", "gold_topic_year", "gold_indicators", "gold_evaluation", "gold_reconciliation", "gold_metadata_topic_year", "silver_works", *views):
                 self.spark.sql(f"GRANT SELECT ON TABLE {self.table(name)} TO `{principal}`")
         # Grant failures cannot expose a new release. The single Delta append is
         # the visibility boundary; never replace a shared 'current' directory.

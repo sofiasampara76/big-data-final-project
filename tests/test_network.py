@@ -117,6 +117,8 @@ def test_communities_are_stable_for_clear_groups_and_seed_free():
     scope = [t for group in groups for t in group]
     nodes = node_metrics(pairs, scope, "co_assignment").set_index("topic_id")
     assert nodes.community.nunique() == 3
-    stability = community_stability(pairs, scope, "co_assignment", nodes.community, samples=5)
+    # Explicitly supplied resamples retain these unambiguous groups.
+    resamples = pd.concat([pairs.assign(sample_id=i) for i in range(5)], ignore_index=True)
+    stability = community_stability(pairs, scope, "co_assignment", nodes.community, samples=5, sampled_pairs=resamples)
     assert stability.ari.iloc[0] == pytest.approx(1.0)
     assert (stability.stability == 1.0).all()

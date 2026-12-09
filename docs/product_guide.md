@@ -4,7 +4,7 @@
 
 Open [Research Landscape Explorer](https://research-landscape-synevir-7474643786169745.aws.databricksapps.com) with an account that has access to the team's app. On first use, review Databricks' authorization page. A workspace administrator manages teammate access. Users do not enter an OpenAlex API key in the product.
 
-For release `synevir-integration-20261208`, the header shows **101 topics**, **1,991,379 publications represented** and **2015–2025**; the sidebar gives the **100,000 metadata records** of the sample. The sidebar identifies the dataset and source completion time. **Refresh published dataset** loads a newly published release. A stopped SQL warehouse may take time to start.
+For release `synevir-release-20261209`, the header shows **101 topics**, **1,994,697 publications represented** and **2015–2025**; the sidebar gives the **100,000 metadata records** of the sample. The sidebar identifies the dataset and source completion time. **Refresh published dataset** loads a newly published release and clears cached reads, including network data and publication examples. A stopped SQL warehouse may take time to start.
 
 All trends use the complete annual panel. Publication examples use the separate bounded metadata corpus. Its capped annual totals do not estimate publication volume. An explicit synthetic local preview displays a warning and must not be presented as OpenAlex findings.
 
@@ -22,7 +22,7 @@ Expand a topic to read its description, visit OpenAlex, and inspect up to 25 pub
 
 Select a **Cutoff year** and **Ranking indicator**. The chart shows the top 15 eligible topics. Early cutoffs can have no eligible topics: the method requires six observed publication years and at least 100 publications in the recent three-year window.
 
-**Explain a topic** shows its composite and component percentile contributions. Percentiles express position among eligible topics at the cutoff; scores are not probabilities. The ranking-agreement expander displays indicator correlations. Growth and relative growth have identical orderings here because subtracting one common field-growth constant cannot change topic order. Their agreement is not independent evidence.
+**Explain a topic** shows its relative-growth percentile and component percentiles. Relative growth is the default ranking. An expander retains the legacy composite and, for new releases, the exploratory 50/50 relative-growth–acceleration candidate. Percentiles express position among eligible topics at the cutoff; scores are not probabilities. The ranking-agreement expander displays indicator correlations. Growth and relative growth have identical orderings because the field adjustment is common. Their agreement is not independent evidence.
 
 The **All topics, including eligibility explanations** expander includes unranked topics and their reasons. **Download cutoff indicators** exports the full cutoff table, including topics outside the chart's first 15.
 
@@ -49,3 +49,7 @@ A short demo verifies the dataset header, compares topics in count/share views, 
 If the app is waiting for a dataset or warehouse, allow the warehouse to start and refresh. An operator should inspect app logs, the warehouse resource, and service-principal table permissions. This state never displays replacement data. A new release appears only after successful validation/publication; failed runs leave the current release available. Follow [README deployment commands](../README.md).
 
 For a temporary connection failure, use the committed [analysis report](analysis_report.md), figures, and [successful run](cloud_run.md) as evidence. Synthetic preview is useful for development, but is not a backup of the findings. A classification model is not implemented. Releases published before the network stage show a notice in the network tab until the pipeline is run again.
+
+## Team development and deployment
+
+The explorer is Git-backed: repository `sofiasampara76/big-data-final-project`, branch `feature/scoring-graph-fixes`. Create a feature branch from the current integrated code, push changes, and open a PR. To update the live app after review, commit/push the selected code and use **Deploy → From Git** on the app Overview page, or the README's `apps deploy --git-branch` command. The deployment records the exact resolved commit. Deployment is manual for this public repository. The app URL, permissions, warehouse and published dataset remain associated with the existing app; ingestion/analysis changes require a separate pipeline run and new dataset ID.
