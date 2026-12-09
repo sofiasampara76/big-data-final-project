@@ -1,6 +1,6 @@
 # Team progress
 
-Shared checklist updated for the refreshed Databricks release on 2026-12-09. Keep status and code changes in pull requests. The foundation fixture, license, and local collector remain preserved. Actual member ownership still needs team confirmation.
+Shared checklist updated for the refreshed Databricks release on 2026-12-09. Keep status and code changes in pull requests. The foundation fixture, license, and local collector remain preserved. Actual member ownership and fresh-machine validation still need team confirmation.
 
 ## Implemented and verified
 
@@ -24,11 +24,14 @@ Shared checklist updated for the refreshed Databricks release on 2026-12-09. Kee
 
 ## Team review and submission
 
-- [ ] Review the integration PR and counting-contract changes, then merge through the team's normal review process.
+- [x] Merge the foundation and integrated feature chain into `main`.
+- [x] Add the non-Spark GitHub Actions workflow.
+- [x] Add the data-quality report.
+- [x] Add the fresh-machine validation procedure.
 - [ ] Confirm other teammates' workspace/app access and first-use authorization.
-- [ ] Have another participant verify setup from the README on a fresh machine.
-- [ ] Enable the included GitHub Actions template using a maintainer account with workflow permissions.
-- [ ] Confirm names, contributions, final scope, and repository protection settings.
+- [ ] Have another participant verify setup using `docs/fresh_validation.md` on a fresh machine.
+- [ ] Enable repository Actions and configure `main` branch protection using a repository administrator account.
+- [ ] Confirm names, contributions, final scope, and repository settings.
 - [ ] Prepare slides from the measured findings and rehearse the 15-minute presentation plus Q&A.
 - [ ] Review documents against course formatting/page requirements and submit final deliverables.
 
