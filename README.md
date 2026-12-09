@@ -31,7 +31,7 @@ databricks auth login --host https://dbc-ba2c09c8-8774.cloud.databricks.com --pr
 databricks bundle validate --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
 databricks bundle deploy --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
 databricks bundle run research_pipeline --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
-databricks bundle run explorer --profile research-trends --var warehouse_id=3d8c7f41b04e5c53
+databricks apps deploy research-landscape-synevir --git-branch feature/scoring-graph-fixes --profile research-trends
 ```
 
 The job runs `bootstrap → ingest_panel → ingest_works → normalize → analyze → validate → publish`. It acquires a fresh annual panel by default. To reuse a retained panel explicitly, set `panel_source_dataset`; population definitions must match. Cloud metadata is selected randomly within each year using seed 42 and durable page checkpoints. Every new run gets a new dataset ID by default. Use the same ID only to resume an unpublished run:
@@ -57,11 +57,13 @@ Create the `research-trends` secret scope and save a verified OpenAlex key as `o
 
 The prefix isolates this project from other work in the shared schema. [`docs/data_contract.md`](docs/data_contract.md) lists public interfaces. App reads are pinned to a published dataset ID; failed or partial runs do not replace the displayed dataset. Published datasets are immutable.
 
-The explorer deploys directly from the public GitHub repository and `feature/scoring-graph-fixes`, configured by `app_git_branch` in the bundle. Commit and push app changes before deploying. `databricks bundle run explorer` or the app Overview page's **Deploy → From Git** pulls the selected branch and records its resolved commit. To deploy an exact revision, use `databricks apps deploy research-landscape-synevir --git-commit <sha> --profile research-trends`.
+The explorer deploys directly from the public GitHub repository and `feature/scoring-graph-fixes`. Commit and push app changes before deploying. The `databricks apps deploy ... --git-branch ...` command above or the app Overview page's **Deploy → From Git** pulls the selected branch and records its resolved commit. To deploy an exact revision, use `databricks apps deploy research-landscape-synevir --git-commit <sha> --profile research-trends`.
 
-The root `app.yaml` defines the Streamlit command and default `workspace.default` data location for UI/API deployments; bundle configuration can override command/environment values. The app uses `pyproject.toml`, `uv.lock`, and `.python-version` for the Python 3.12 environment. The optional pip export is named `requirements-local.txt` so Apps selects the locked uv environment. Update dependencies through `uv`, regenerate that export if needed, then commit, push and deploy.
+The root `app.yaml` defines the Streamlit command and `workspace.default` data location for UI/API deployments. For another catalog/schema, update these environment values as well as the bundle variables. The app uses `pyproject.toml`, `uv.lock`, and `.python-version` for the Python 3.12 environment. The optional pip export is named `requirements-local.txt` so Apps selects the locked uv environment. Update dependencies through `uv`, regenerate that export if needed, then commit, push and deploy.
 
-Deployments are manual: GitHub auto-deploy on push requires a private repository, whereas this repository is public. See [Databricks Git deployment](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy). Notebook job files continue to synchronize through the bundle; app deployment does not start acquisition or change the published dataset. After the team's PR chain is merged, set `app_git_branch` to the agreed shared branch.
+Deployments are manual: GitHub auto-deploy on push requires a private repository, whereas this repository is public. See [Databricks Git deployment](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy). The bundle manages the notebook job; the existing Git-backed app is managed through Databricks Apps and deployed with the explicit `apps deploy` command. This avoids the current API restriction on setting a manual `git_source` during bundle app updates. The app was unbound from bundle state without deleting or recreating it; its service-principal client ID is the bundle's `app_principal` variable. Notebook job files continue to synchronize through the bundle; app deployment does not start acquisition or change the published dataset. After the team's PR chain is merged, deploy the agreed shared branch instead.
+
+These commands target the team's existing workspace and app. If provisioning a separate workspace, create a Git-backed app first, add the `sql-warehouse` resource with CAN_USE, and set `app_principal` to its service-principal client ID before running the pipeline. App users need CAN_USE; the repository link alone does not grant app access.
 
 ## Analysis
 

@@ -13,9 +13,9 @@ variables:
     default: research-trends
   secret_key:
     default: openalex-api-key
-  app_git_branch:
-    description: Reviewed Git branch used when deploying the explorer
-    default: feature/scoring-graph-fixes
+  app_principal:
+    description: Service principal client ID of the existing Git-backed explorer
+    default: e902c75c-9de3-48e0-9176-f234a82d9407
 
 sync:
   exclude:
@@ -35,30 +35,6 @@ sync:
     - requirements-local.txt
 
 resources:
-  apps:
-    explorer:
-      name: research-landscape-synevir
-      description: Scientific Research Landscape Explorer
-      git_repository:
-        url: https://github.com/sofiasampara76/big-data-final-project
-        provider: gitHub
-        auto_deploy: false
-      git_source:
-        branch: ${var.app_git_branch}
-      resources:
-        - name: sql-warehouse
-          sql_warehouse:
-            id: ${var.warehouse_id}
-            permission: CAN_USE
-      config:
-        command: [uv, run, --frozen, --no-dev, streamlit, run, app.py, --server.address, 0.0.0.0]
-        env:
-          - name: DATABRICKS_WAREHOUSE_ID
-            value_from: sql-warehouse
-          - name: RESEARCH_CATALOG
-            value: ${var.catalog}
-          - name: RESEARCH_SCHEMA
-            value: ${var.schema}
   jobs:
     research_pipeline:
       name: Research Landscape - ingest, analyze, validate, publish
@@ -84,7 +60,7 @@ resources:
         - name: secret_key
           default: ${var.secret_key}
         - name: app_principal
-          default: ${resources.apps.explorer.service_principal_client_id}
+          default: ${var.app_principal}
         - name: drift_note
           default: ''
         - name: panel_source_dataset

@@ -5,7 +5,7 @@ Shared checklist updated for the refreshed Databricks release on 2026-12-09. Kee
 ## Implemented and verified
 
 - [x] Repository foundation, tracked development fixture, canonical configuration, and AI disclosure.
-- [x] Databricks bundle with seven-stage on-demand job and hosted explorer.
+- [x] Databricks bundle with seven-stage on-demand job and a separately managed Git-backed hosted explorer.
 - [x] Cloud raw storage, durable checkpoints, and complete aggregate panel with lineage.
 - [x] Separate bounded 100,000-record metadata acquisition in Databricks.
 - [x] Original local collector checkpoint repair and interruption/recovery tests.
