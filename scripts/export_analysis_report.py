@@ -14,6 +14,7 @@ import pandas as pd  # noqa: E402
 from databricks.sdk import WorkspaceClient  # noqa: E402
 from matplotlib.ticker import PercentFormatter  # noqa: E402
 
+from research_trends.analysis import latest_topic_summaries  # noqa: E402
 from research_trends.data_access import WarehouseReader  # noqa: E402
 
 
@@ -38,8 +39,8 @@ def main():
     figures.mkdir(parents=True, exist_ok=True)
     yearly = panel.groupby("year").n.sum().sort_index()
     change = (yearly.iloc[-1] / yearly.iloc[0] - 1) * 100
-    latest = signals[(signals.cutoff == signals.cutoff.max()) & signals.eligible]
-    latest = latest.sort_values(["relative_growth", "topic_id"], ascending=[False, True])
+    summaries = latest_topic_summaries(signals)
+    latest = summaries["growing"]
     core = evaluation[evaluation.threshold == 100]
     summary = core.groupby("method")[["spearman", "top_k_overlap"]].mean().sort_values("spearman", ascending=False)
     holdout = core[core.holdout].sort_values("spearman", ascending=False)
@@ -76,9 +77,24 @@ def main():
     plt.close(fig)
     for svg in figures.glob("*.svg"):
         svg.write_text("\n".join(line.rstrip() for line in svg.read_text().splitlines()) + "\n")
-    top = latest[["topic_name", "recent_count", "growth", "relative_growth", "acceleration", "composite"]].head(10)
+    summary_columns = [
+        "topic_name", "recent_count", "share", "growth", "relative_growth",
+        "acceleration", "growth_variability", "composite",
+    ]
+    top = latest[summary_columns]
+    declining = summaries["declining"][summary_columns]
+    stable = summaries["stable"][summary_columns]
+    volatile = summaries["volatile"][summary_columns]
     population = pd.DataFrame({"Year": yearly.index.astype(int), "Publications": yearly.values})
-    same_order = latest.sort_values(["growth", "topic_id"], ascending=[False, True]).topic_id.tolist() == latest.topic_id.tolist()
+    same_order = (
+        latest.sort_values(["growth", "topic_id"], ascending=[False, True]).topic_id.tolist()
+        == latest.topic_id.tolist()
+    )
+    declining_markdown = (
+        declining.to_markdown(index=False, floatfmt=".3f")
+        if not declining.empty
+        else "_No eligible topics had negative relative growth at the latest cutoff._"
+    )
     report = f"""# Analysis report: research activity and indicators
 
 ## Question and data
@@ -101,11 +117,27 @@ Qualifying annual publication counts change from **{int(yearly.iloc[0]):,}** in 
 
 For a cutoff year, publication growth is the log ratio of the most recent three-year total to the previous three-year total, adding one to each topic total. Relative growth subtracts the log growth of the complete surrounding field. Acceleration is the change between the slopes of annual log(1 + count) in those windows. Topics need six observed years and at least 100 recent publications. The composite averages three eligible-topic percentile ranks with equal weights; it is not a probability.
 
-The following table gives the latest eligible topics ordered by relative growth. Values describe publication attention within this scope; they do not establish scientific quality, novelty, or eventual importance.
+The following table gives the latest eligible topics ordered by relative growth. `share` is each topic's share in the selected field in the cutoff year. Values describe publication attention within this scope; they do not establish scientific quality, novelty, or eventual importance.
 
 {top.to_markdown(index=False, floatfmt='.3f')}
 
 **A structural limitation:** absolute and relative log growth differ by the same field-growth constant for all topics at one cutoff. Their rankings are therefore identical under this shared denominator (verified in the latest output: `{same_order}`). Relative growth changes the zero-growth interpretation, not the ordering. It follows that the equal-weight composite effectively weights this growth ordering twice; agreement between these two components is not independent evidence. The composite is retained as the predefined descriptive comparison, with this limitation explicit.
+
+## Declining topics and growth stability
+
+The table below ranks eligible topics with negative relative growth, from the largest decline. A negative value means the topic's publication growth lagged the selected field over the same six-year comparison window; it does not necessarily mean its absolute publication count fell.
+
+{declining_markdown}
+
+Growth stability is summarized as the standard deviation of the two year-to-year changes in log(1 + publication count) within the latest three-year window. Lower values indicate a more even recent trajectory; higher values indicate more variable year-to-year changes. Since the window contains only two annual changes, this is a descriptive signal rather than a reliable long-run volatility estimate.
+
+Most stable eligible topics:
+
+{stable.to_markdown(index=False, floatfmt='.3f')}
+
+Most variable eligible topics:
+
+{volatile.to_markdown(index=False, floatfmt='.3f')}
 
 ## Retrospective evaluation
 
