@@ -54,6 +54,23 @@ The following table gives the latest eligible topics ordered by relative growth.
 
 **A structural limitation:** absolute and relative log growth differ by the same field-growth constant for all topics at one cutoff. Their rankings are therefore identical under this shared denominator (verified in the latest output: `True`). Relative growth changes the zero-growth interpretation, not the ordering. It follows that the equal-weight composite effectively weights this growth ordering twice; agreement between these two components is not independent evidence. The composite is retained as the predefined descriptive comparison, with this limitation explicit.
 
+## Declining topics and growth stability
+
+The report exporter now includes latest-cutoff rankings of eligible topics with
+negative relative growth, plus the most stable and most variable recent growth
+trajectories. A negative relative-growth value means that a topic grew more
+slowly than the selected field; it does not necessarily mean its absolute
+publication count declined.
+
+Stability is summarized by the standard deviation of the two year-to-year
+changes in `log(1 + publication count)` in the latest three-year window. This
+is a short-window descriptive measure, not a long-run volatility estimate.
+The checked-in numerical report predates these additional rankings; regenerate
+it from the published Databricks dataset with
+`uv run python scripts/export_analysis_report.py --profile research-trends`.
+The shared workspace data is not available in this local checkout, so no
+topic-level decline or stability values are inferred from the bounded sample.
+
 ## Retrospective evaluation
 
 Cutoffs are 2020, 2021, 2022, and 2023. Features use only publication years through the cutoff. Outcomes compare pooled share in the next two years with the final two observed years using the same one-publication smoothing. Current citation totals do not enter either features or eligibility. Methods are compared with current publication volume and publication growth alone. The 2023 cutoff is held out from methodological changes.

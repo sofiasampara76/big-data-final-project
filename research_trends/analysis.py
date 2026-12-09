@@ -150,6 +150,38 @@ def all_indicators(panel: pd.DataFrame, config: ProjectConfig) -> pd.DataFrame:
     return pd.concat([indicators(panel, config, cutoff) for cutoff in config.years], ignore_index=True)
 
 
+def latest_topic_summaries(signals: pd.DataFrame, limit: int = 10) -> dict[str, pd.DataFrame]:
+    """Return latest eligible growth, decline, stability, and volatility rankings."""
+    required = {
+        "cutoff", "eligible", "topic_id", "topic_name", "recent_count",
+        "growth", "relative_growth", "growth_variability", "share",
+    }
+    if not required.issubset(signals.columns):
+        raise ValueError(f"Missing indicator columns: {sorted(required - set(signals.columns))}")
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    if signals.empty:
+        raise ValueError("signals must not be empty")
+
+    latest = signals[signals.cutoff == signals.cutoff.max()]
+    eligible = latest[latest.eligible].copy()
+    sort_id = "topic_id"
+    return {
+        "growing": eligible.sort_values(
+            ["relative_growth", sort_id], ascending=[False, True]
+        ).head(limit),
+        "declining": eligible[eligible.relative_growth < 0].sort_values(
+            ["relative_growth", sort_id], ascending=[True, True]
+        ).head(limit),
+        "stable": eligible.sort_values(
+            ["growth_variability", sort_id], ascending=[True, True]
+        ).head(limit),
+        "volatile": eligible.sort_values(
+            ["growth_variability", sort_id], ascending=[False, True]
+        ).head(limit),
+    }
+
+
 def analytic_fingerprint(frames: dict[str, pd.DataFrame]) -> str:
     digest = hashlib.sha256()
     for name, frame in sorted(frames.items()):
